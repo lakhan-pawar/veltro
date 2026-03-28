@@ -1,0 +1,48 @@
+{
+  "version": 2,
+  "framework": "nextjs",
+  "regions": ["iad1", "lhr1", "sin1", "syd1"],
+  "headers": [
+    {
+      "source": "/(.*)",
+      "headers": [
+        { "key": "Strict-Transport-Security", "value": "max-age=63072000; includeSubDomains; preload" },
+        { "key": "X-Content-Type-Options", "value": "nosniff" },
+        { "key": "X-Frame-Options", "value": "DENY" },
+        { "key": "X-XSS-Protection", "value": "1; mode=block" },
+        { "key": "Referrer-Policy", "value": "strict-origin-when-cross-origin" },
+        { "key": "Cross-Origin-Embedder-Policy", "value": "require-corp" },
+        { "key": "Cross-Origin-Opener-Policy", "value": "same-origin" }
+      ]
+    },
+    {
+      "source": "/models/(.*)",
+      "headers": [
+        { "key": "Cache-Control", "value": "public, max-age=31536000, immutable" }
+      ]
+    },
+    {
+      "source": "/textures/(.*)",
+      "headers": [
+        { "key": "Cache-Control", "value": "public, max-age=31536000, immutable" }
+      ]
+    }
+  ],
+  "rewrites": [
+    {
+      "source": "/live/:matchId*",
+      "destination": "https://public.blob.vercel-storage.com/veltro/live/:matchId*"
+    }
+  ],
+  "functions": {
+    "src/app/api/director/route.ts": {
+      "maxDuration": 10
+    },
+    "src/app/api/aura/route.ts": {
+      "maxDuration": 5
+    },
+    "src/app/api/prophecy/route.ts": {
+      "maxDuration": 5
+    }
+  }
+}

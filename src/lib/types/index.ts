@@ -241,3 +241,113 @@ export interface DeviceCapabilities {
   readonly deviceMemory: number; // approximate memory in GB
   readonly gpuTier: 1 | 2 | 3; // 1: Low-end, 3: High-end
 }
+
+/**
+ * Visual theme definition for a player's silhouette and ball trail effects.
+ */
+export interface AuraProfile {
+  readonly id: string;
+  readonly name: string;
+  readonly primaryColor: string;
+  readonly secondaryColor: string;
+  readonly trailStyle: "comet" | "plasma" | "ghost" | "static";
+  readonly particleCount: number;
+  readonly description: string;
+}
+
+// --- PROPHECY TYPES ---
+
+export interface TeamFormData {
+  readonly teamId: string;
+  readonly teamName: string;
+  readonly lastFive: ("W" | "D" | "L")[];
+}
+
+export interface ProphecyResult {
+  readonly matchId: string;
+  readonly homeWinProbability: number;
+  readonly drawProbability: number;
+  readonly awayWinProbability: number;
+  readonly predictedScore: string;
+  readonly keyFactor: string;
+  readonly orbColor: string;
+  readonly confidence: "low" | "medium" | "high";
+}
+
+export interface UserPrediction {
+  readonly predictedWinner: "home" | "draw" | "away";
+  readonly predictedScore: string;
+  readonly lockedAt: number;
+  readonly orbColor: string;
+}
+
+export interface PredictionScore {
+  readonly userId: string;
+  readonly matchId: string;
+  readonly points: number;
+}
+
+// --- MULTIPLAYER ROOM TYPES ---
+
+export interface RoomUser {
+  readonly id: string;
+  readonly name: string;
+  readonly color: string;
+  readonly isLoaded: boolean;
+}
+
+export interface ReactionEvent {
+  readonly id: string;
+  readonly emoji: string;
+  readonly position3d: [number, number, number];
+  readonly userId: string;
+  readonly timestamp: number;
+}
+
+export interface RivalryRoomState {
+  readonly roomId: string;
+  readonly roomCode: string;
+  readonly hostId: string;
+  readonly users: Record<string, RoomUser>;
+  readonly playbackFrame: number;
+  readonly isPlaying: boolean;
+}
+
+// --- XP & LEADERBOARD TYPES ---
+
+export type XPAction = 
+  | "REPLAY_WATCHED" 
+  | "REPLAY_SHARED" 
+  | "PREDICTION_CORRECT_SCORE" 
+  | "PREDICTION_CORRECT_WINNER" 
+  | "RIVALRY_ROOM_JOINED" 
+  | "AURA_UNLOCKED" 
+  | "STREAK_BONUS" 
+  | "WORLDIE_BONUS";
+
+export interface TierInfo {
+  readonly name: "Scout" | "Fan" | "Ultra" | "Legend" | "Oracle";
+  readonly threshold: number;
+}
+
+export interface XPResult {
+  readonly newTotal: number;
+  readonly gained: number;
+  readonly tierUp: TierInfo | null;
+  readonly newUnlocks: AuraProfile[];
+}
+
+export interface LeaderboardEntry {
+  readonly rank: number;
+  readonly userId: string;
+  readonly name: string;
+  readonly score: number;
+  readonly tier: string;
+  readonly color: string;
+}
+
+export interface StreakState {
+  readonly currentStreak: number;
+  readonly lastActive: string;
+  readonly longestStreak: number;
+}

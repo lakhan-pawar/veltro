@@ -5,31 +5,55 @@
   "scripts": {
     "dev": "next dev",
     "build": "next build",
+    "postbuild": "node scripts/perf-budget.mjs",
     "start": "next start",
     "lint": "eslint"
   },
   "dependencies": {
     "@ffmpeg/ffmpeg": "^0.12.15",
     "@ffmpeg/util": "^0.12.2",
+    "@react-spring/three": "^10.0.3",
     "@react-three/drei": "^10.7.7",
     "@react-three/fiber": "^9.5.0",
     "@upstash/ratelimit": "^2.0.8",
     "@upstash/redis": "^1.37.0",
+    "@vercel/blob": "^2.3.2",
+    "canvas": "^3.2.2",
+    "framer-motion": "^12.38.0",
+    "groq-sdk": "^1.1.2",
     "lucide-react": "^1.7.0",
     "next": "16.2.1",
+    "partykit": "^0.0.115",
+    "partysocket": "^1.1.16",
     "react": "19.2.4",
     "react-dom": "19.2.4",
-    "three": "^0.183.2"
+    "three": "^0.183.2",
+    "web-push": "^3.6.7"
   },
   "devDependencies": {
+    "@next/bundle-analyzer": "^16.2.1",
+    "@size-limit/preset-app": "^12.0.1",
     "@tailwindcss/postcss": "^4",
     "@types/node": "^20",
     "@types/react": "^19",
     "@types/react-dom": "^19",
     "@types/three": "^0.183.1",
+    "@types/web-push": "^3.6.4",
+    "babel-plugin-react-compiler": "^1.0.0",
     "eslint": "^9",
     "eslint-config-next": "16.2.1",
+    "size-limit": "^12.0.1",
     "tailwindcss": "^4",
     "typescript": "^5"
-  }
+  },
+  "size-limit": [
+    {
+      "path": ".next/static/chunks/main-*.js",
+      "limit": "180kb"
+    },
+    {
+      "path": ".next/static/chunks/*.js",
+      "limit": "500kb"
+    }
+  ]
 }

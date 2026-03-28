@@ -1,16 +1,64 @@
-import { NextResponse } from "next/server";
+import { NextRequest, NextResponse } from "next/server";
+import { redis, ratelimit, formatKey } from "@/lib/redis";
+import { generateCameraScript } from "@/lib/groq";
+import type { NormalizedGoalEvent } from "@/lib/types/index";
 
-// This is a mock for Groq integration. In a real scenario, you'd use the groq SDK
-// or fetch with the API key.
-export async function POST(request: Request) {
-  const { positions } = await request.json();
+export const runtime = "edge";
 
-  // Mocked Groq response based on prompt: "You are a broadcast director..."
-  const sequence = [
-    { "timestamp": 0, "camera": "low_angle_pan", "target": "player_1" },
-    { "timestamp": 2.5, "camera": "follow_ball", "fov": 75 },
-    { "timestamp": 5.0, "camera": "top_down_strategic" }
-  ];
+/**
+ * The Groq Director API endpoint: generates cinematic camera scripts on the fly.
+ * Utilizes Redis caching and Upstash rate limiting for high-availability.
+ */
+export async function POST(req: NextRequest) {
+  const ip = req.headers.get("x-forwarded-for") ?? "anonymous";
+  
+  // 1. Rate Limiting (20 calls per minute)
+  const { success, limit, remaining, reset } = await ratelimit.limit(`director:${ip}`);
+  if (!success) {
+    return NextResponse.json({ error: "Rate limit exceeded" }, { 
+      status: 429,
+      headers: { "X-RateLimit-Limit": limit.toString(), "X-RateLimit-Remaining": remaining.toString(), "X-RateLimit-Reset": reset.toString() } 
+    });
+  }
 
-  return NextResponse.json({ sequence });
+  try {
+    const { goalEvent } = (await req.json()) as { goalEvent: NormalizedGoalEvent };
+    if (!goalEvent) {
+      return NextResponse.json({ error: "Missing goalEvent" }, { status: 400 });
+    }
+
+    // 2. Cache Key Generation (MatchId:Minute:ScorerId)
+    const eventId = goalEvent.eventId;
+    const cacheKey = formatKey("script", eventId);
+    
+    // 3. Cache Check
+    const cachedScript = await redis.get(cacheKey);
+    if (cachedScript) {
+      console.log(`[Director API] Cache HIT for: ${eventId}`);
+      return NextResponse.json({
+        cameraScript: cachedScript,
+        cached: true,
+        latencyMs: 0,
+        model: "redis"
+      });
+    }
+
+    // 4. AIScript Generation
+    const start = performance.now();
+    const script = await generateCameraScript(goalEvent);
+    const latencyMs = Math.round(performance.now() - start);
+
+    // 5. Store in Cache for 24h (86400s)
+    await redis.set(cacheKey, script, { ex: 86400 });
+
+    return NextResponse.json({
+      cameraScript: script,
+      cached: false,
+      latencyMs,
+      model: "llama-3.3-70b-versatile"
+    });
+  } catch (error) {
+    console.error("[Director API FAIL]", error);
+    return NextResponse.json({ error: "Internal Server Error" }, { status: 500 });
+  }
 }

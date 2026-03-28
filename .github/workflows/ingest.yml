@@ -1,0 +1,148 @@
+name: Live Soccer Ingest Pipeline
+
+on:
+  schedule:
+    - cron: '*/1 * * * *' # Every 1 minute
+  workflow_dispatch: # Manual trigger for testing/forcing
+    inputs:
+      matchId:
+        description: 'Specific match ID to ingest (optional)'
+        required: false
+      force:
+        description: 'Force write to Blob even if hash matches'
+        required: false
+        type: boolean
+        default: false
+
+jobs:
+  ingest:
+    name: Sync Live Data to CDN
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: Check Active Match Window
+        id: gatekeeper
+        run: |
+          # Use curl to check Redis for today's match windows
+          DATE_KEY=$(date +%F)
+          REDIS_URL="${{ secrets.UPSTASH_REDIS_REST_URL }}"
+          REDIS_TOKEN="${{ secrets.UPSTASH_REDIS_REST_TOKEN }}"
+          
+          # Check global active flag or today's windows
+          ACTIVE_FLAG=$(curl -s -X GET "$REDIS_URL/get/veltro:live:active" \
+            -H "Authorization: Bearer $REDIS_TOKEN" | jq -r '.result')
+          
+          # If manual dispatch, ignore the gatekeeper
+          if [ "${{ github.event_name }}" == "workflow_dispatch" ]; then
+            echo "proceed=true" >> $GITHUB_OUTPUT
+            exit 0
+          fi
+          
+          if [ "$ACTIVE_FLAG" == "true" ]; then
+            # Verify if any current time matches a kickoff window
+            WINDOWS=$(curl -s -X GET "$REDIS_URL/get/veltro:live:window:$DATE_KEY" \
+              -H "Authorization: Bearer $REDIS_TOKEN" | jq -r '.result')
+            
+            # Simplified "in window" check (at least one match whose kickoff is before now and end is after)
+            NOW_UTC=$(date -u +%s)
+            IN_WINDOW=$(echo "$WINDOWS" | jq -r --argjson now "$NOW_UTC" '
+              any(.[] | ($now >= (.kickoff | fromdateiso8601)) and ($now <= (.estimatedEnd | fromdateiso8601)))')
+            
+            if [ "$IN_WINDOW" == "true" ]; then
+              echo "proceed=true" >> $GITHUB_OUTPUT
+            else
+               echo "proceed=false" >> $GITHUB_OUTPUT
+               echo "Status: No matches currently in window."
+            fi
+          else
+            echo "proceed=false" >> $GITHUB_OUTPUT
+            echo "Status: Today is not an active match day."
+          fi
+
+      - name: Execute Normalization
+        if: steps.gatekeeper.outputs.proceed == 'true'
+        id: normalize
+        run: |
+          # Fetch and process the data via our script
+          # The script outputs the result to JSON
+          DATA=$(node scripts/normalize.mjs "${{ github.event.inputs.matchId }}")
+          echo "$DATA" > live_data.json
+          
+          # Generate hash for comparison
+          HASH=$(echo "$DATA" | sha256sum | awk '{print $1}')
+          echo "current_hash=$HASH" >> $GITHUB_OUTPUT
+
+      - name: Diff and Deploy to Vercel Blob
+        if: steps.gatekeeper.outputs.proceed == 'true'
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const fs = require('fs');
+            const { put, list, head } = require('@vercel/blob');
+            const data = JSON.parse(fs.readFileSync('live_data.json', 'utf8'));
+            const matches = [...new Set(data.events.map(e => e.match.id))];
+
+            // If no matchId provided script-side, use the one from input if present
+            const targetMatchId = process.env.TARGET_MATCH_ID || (matches.length > 0 ? matches[0] : null);
+            if (!targetMatchId && data.events.length === 0) {
+              console.log("No live match data to process.");
+              return;
+            }
+
+            // Compare with existing hash stored in Redis/Blob Metadata if possible
+            // For now, simple rewrite logic or explicit Hash comparison
+            const force = process.env.FORCE_WRITE === 'true';
+            
+            for (const mid of matches) {
+              const matchEvents = data.events.filter(e => e.match.id === mid);
+              const path = `live/${mid}/events.json`;
+              
+              console.log(`Writing data for match ${mid} to ${path}`);
+              await put(path, JSON.stringify(matchEvents), {
+                access: 'public',
+                addRandomSuffix: false,
+                token: process.env.BLOB_READ_WRITE_TOKEN
+              });
+            }
+
+            // Write Manifest
+            await put('live/manifest.json', JSON.stringify({ 
+              lastUpdated: new Date().toISOString(),
+              matches: matches
+            }), {
+              access: 'public',
+              addRandomSuffix: false,
+              token: process.env.BLOB_READ_WRITE_TOKEN
+            });
+
+            return matches;
+        env:
+          BLOB_READ_WRITE_TOKEN: ${{ secrets.BLOB_READ_WRITE_TOKEN }}
+          TARGET_MATCH_ID: ${{ github.event.inputs.matchId }}
+          FORCE_WRITE: ${{ github.event.inputs.force }}
+
+      - name: Post-Ingest Tracking
+        if: steps.gatekeeper.outputs.proceed == 'true'
+        run: |
+          REDIS_URL="${{ secrets.UPSTASH_REDIS_REST_URL }}"
+          REDIS_TOKEN="${{ secrets.UPSTASH_REDIS_REST_TOKEN }}"
+          TIMESTAMP=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+          
+          curl -s -X POST "$REDIS_URL/set/veltro:live:lastIngest" \
+            -H "Authorization: Bearer $REDIS_TOKEN" \
+            -d "$TIMESTAMP"
+
+      - name: Notify Discord on Failure
+        if: failure()
+        run: |
+          CONTENT="🚨 **Veltro Ingest Failure**\nMatch Pipeline: Ingest job failed at $(date -u)\nWorkflow: ${{ github.workflow }}\nLog: https://github.com/${{ github.repository }}/actions/runs/${{ github.run_id }}"
+          curl -H "Content-Type: application/json" \
+               -d "{\"content\": \"$CONTENT\"}" \
+               "${{ secrets.DISCORD_WEBHOOK_URL }}"

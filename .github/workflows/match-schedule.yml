@@ -1,0 +1,52 @@
+name: Match Schedule Window Sync
+
+on:
+  schedule:
+    - cron: '0 6 * * *' # Daily at 06:00 UTC
+  workflow_dispatch: # Allows manual trigger
+
+jobs:
+  update-schedule:
+    name: Sync Match Windows to Redis
+    runs-on: ubuntu-latest
+    steps:
+      - name: Fetch WC Fixtures from Football-Data.org
+        id: fetch_fixtures
+        run: |
+          # Fetch today's World Cup fixtures
+          # We use competition id 2000 (WC) if applicable or filter manually
+          FIXTURES=$(curl -s -H "X-Auth-Token: ${{ secrets.FOOTBALL_DATA_API_KEY }}" \
+            "https://api.football-data.org/v4/competitions/WC/matches?dateFrom=$(date +%F)&dateTo=$(date +%F)")
+          
+          # Simplified parsing to generate [{ matchId, kickoff, estimatedEnd }]
+          # Assuming roughly 3 hours (180 mins) per match window
+          SCHEDULE_JSON=$(echo "$FIXTURES" | jq -c '[.matches[] | {
+            matchId: .id,
+            kickoff: .utcDate,
+            estimatedEnd: (.utcDate | fromdate + 10800 | strftime("%Y-%m-%dT%H:%M:%SZ"))
+          }]')
+          
+          echo "SCHEDULE=$SCHEDULE_JSON" >> $GITHUB_OUTPUT
+
+      - name: Sync to Upstash Redis
+        run: |
+          DATE_KEY=$(date +%F)
+          REDIS_URL="${{ secrets.UPSTASH_REDIS_REST_URL }}"
+          REDIS_TOKEN="${{ secrets.UPSTASH_REDIS_REST_TOKEN }}"
+          
+          # Store the match schedule for the day with a 24-hour TTL
+          curl -s -X POST "$REDIS_URL/set/veltro:live:window:$DATE_KEY" \
+            -H "Authorization: Bearer $REDIS_TOKEN" \
+            -d "${{ steps.fetch_fixtures.outputs.SCHEDULE }}"
+          
+          # Optional: Set a flag if matches exist today
+          HAS_MATCHES=$(echo '${{ steps.fetch_fixtures.outputs.SCHEDULE }}' | jq 'length > 0')
+          if [ "$HAS_MATCHES" = "true" ]; then
+            curl -s -X POST "$REDIS_URL/set/veltro:live:active" \
+              -H "Authorization: Bearer $REDIS_TOKEN" \
+              -d "true"
+          else
+             curl -s -X POST "$REDIS_URL/set/veltro:live:active" \
+              -H "Authorization: Bearer $REDIS_TOKEN" \
+              -d "false"
+          fi

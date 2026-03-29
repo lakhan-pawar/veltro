@@ -1,0 +1,198 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Service Worker Background Sync Test</title>
+  <style>
+    body {
+      font-family: system-ui, -apple-system, sans-serif;
+      max-width: 800px;
+      margin: 40px auto;
+      padding: 20px;
+      line-height: 1.6;
+    }
+    button {
+      background: #7B2FFF;
+      color: white;
+      border: none;
+      padding: 12px 24px;
+      border-radius: 6px;
+      cursor: pointer;
+      font-size: 16px;
+      margin: 8px 4px;
+    }
+    button:hover {
+      background: #6520E0;
+    }
+    .status {
+      background: #f5f5f5;
+      padding: 16px;
+      border-radius: 8px;
+      margin: 16px 0;
+      font-family: monospace;
+      white-space: pre-wrap;
+    }
+    .success { color: #22c55e; }
+    .error { color: #ef4444; }
+    .info { color: #3b82f6; }
+  </style>
+</head>
+<body>
+  <h1>Service Worker Background Sync Test</h1>
+  <p>This page tests the background sync request queueing functionality.</p>
+  
+  <div>
+    <button onclick="testFailedXPRequest()">Test Failed XP Request</button>
+    <button onclick="testFailedAPIRequest()">Test Failed API Request</button>
+    <button onclick="checkQueue()">Check Queue</button>
+    <button onclick="clearQueue()">Clear Queue</button>
+  </div>
+  
+  <div class="status" id="status">Ready to test...</div>
+
+  <script>
+    const statusEl = document.getElementById('status');
+    
+    function log(message, type = 'info') {
+      const timestamp = new Date().toLocaleTimeString();
+      const className = type;
+      statusEl.innerHTML += `<span class="${className}">[${timestamp}] ${message}</span>\n`;
+      statusEl.scrollTop = statusEl.scrollHeight;
+    }
+
+    // Test failed XP request (will fail because endpoint doesn't exist in offline mode)
+    async function testFailedXPRequest() {
+      log('Testing failed XP request...', 'info');
+      try {
+        const response = await fetch('/api/xp', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({
+            action: 'REPLAY_WATCHED',
+            matchId: 'test-match-123',
+            metadata: { duration: 30 }
+          })
+        });
+        
+        if (response.ok) {
+          log('XP request succeeded (unexpected)', 'success');
+        } else {
+          log(`XP request failed with status ${response.status}`, 'error');
+        }
+      } catch (err) {
+        log(`XP request failed: ${err.message} (should be queued)`, 'error');
+      }
+    }
+
+    // Test failed generic API request
+    async function testFailedAPIRequest() {
+      log('Testing failed API request...', 'info');
+      try {
+        const response = await fetch('/api/test-endpoint', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({
+            test: 'data'
+          })
+        });
+        
+        if (response.ok) {
+          log('API request succeeded (unexpected)', 'success');
+        } else {
+          log(`API request failed with status ${response.status}`, 'error');
+        }
+      } catch (err) {
+        log(`API request failed: ${err.message} (should be queued)`, 'error');
+      }
+    }
+
+    // Check IndexedDB queue
+    async function checkQueue() {
+      log('Checking IndexedDB queue...', 'info');
+      try {
+        const db = await openDatabase();
+        const transaction = db.transaction(['failed-requests'], 'readonly');
+        const store = transaction.objectStore('failed-requests');
+        
+        const getAllRequest = store.getAll();
+        getAllRequest.onsuccess = () => {
+          const requests = getAllRequest.result;
+          log(`Found ${requests.length} queued requests:`, 'success');
+          requests.forEach((req, idx) => {
+            log(`  ${idx + 1}. ${req.method} ${req.url} (${new Date(req.timestamp).toLocaleString()})`, 'info');
+            if (req.isXPRequest) {
+              log(`     → XP Request: ${JSON.stringify(req.body)}`, 'info');
+            }
+          });
+        };
+        getAllRequest.onerror = () => {
+          log(`Failed to retrieve queue: ${getAllRequest.error}`, 'error');
+        };
+        
+        db.close();
+      } catch (err) {
+        log(`Error checking queue: ${err.message}`, 'error');
+      }
+    }
+
+    // Clear the queue
+    async function clearQueue() {
+      log('Clearing IndexedDB queue...', 'info');
+      try {
+        const db = await openDatabase();
+        const transaction = db.transaction(['failed-requests'], 'readwrite');
+        const store = transaction.objectStore('failed-requests');
+        
+        const clearRequest = store.clear();
+        clearRequest.onsuccess = () => {
+          log('Queue cleared successfully', 'success');
+        };
+        clearRequest.onerror = () => {
+          log(`Failed to clear queue: ${clearRequest.error}`, 'error');
+        };
+        
+        db.close();
+      } catch (err) {
+        log(`Error clearing queue: ${err.message}`, 'error');
+      }
+    }
+
+    // Helper to open IndexedDB
+    function openDatabase() {
+      return new Promise((resolve, reject) => {
+        const request = indexedDB.open('veltro-sync', 1);
+        request.onerror = () => reject(request.error);
+        request.onsuccess = () => resolve(request.result);
+        request.onupgradeneeded = (event) => {
+          const db = event.target.result;
+          if (!db.objectStoreNames.contains('failed-requests')) {
+            const objectStore = db.createObjectStore('failed-requests', { 
+              keyPath: 'id', 
+              autoIncrement: true 
+            });
+            objectStore.createIndex('timestamp', 'timestamp', { unique: false });
+          }
+        };
+      });
+    }
+
+    // Register service worker on load
+    if ('serviceWorker' in navigator) {
+      navigator.serviceWorker.register('/sw.js')
+        .then(reg => {
+          log('Service Worker registered successfully', 'success');
+        })
+        .catch(err => {
+          log(`Service Worker registration failed: ${err.message}`, 'error');
+        });
+    } else {
+      log('Service Workers not supported in this browser', 'error');
+    }
+  </script>
+</body>
+</html>

@@ -20,7 +20,8 @@ const CACHE_LIVE = 'veltro-live-v1';
 
 const ASSETS_TO_CACHE = [
   '/',
-  '/manifest.json'
+  '/manifest.json',
+  '/offline.html'
 ];
 
 // ============================================================================
@@ -108,7 +109,7 @@ self.addEventListener('fetch', (event) => {
   event.respondWith(
     fetch(request).catch(() => {
       return caches.match(request).then((cached) => {
-        return cached || caches.match('/offline');
+        return cached || caches.match('/offline.html');
       });
     })
   );
@@ -189,6 +190,12 @@ async function networkFirst(request, cacheName, timeout) {
     return response;
   } catch (err) {
     console.log('[SW] Network-First timeout, using cache');
+    
+    // Queue failed POST/PUT/DELETE requests for background sync
+    if (request.method === 'POST' || request.method === 'PUT' || request.method === 'DELETE') {
+      await handleFailedMutationRequest(request);
+    }
+    
     const cached = await caches.match(request);
     if (cached) return cached;
     throw err;
@@ -232,6 +239,184 @@ async function staleWhileRevalidate(request, cacheName, maxAge) {
 }
 
 // ============================================================================
+// REQUEST QUEUEING HELPER
+// ============================================================================
+
+/**
+ * Handle failed POST/PUT/DELETE requests by queueing them for background sync
+ * @param {Request} request - The failed fetch request
+ */
+async function handleFailedMutationRequest(request) {
+  try {
+    // Clone the request to read the body (can only be read once)
+    const clonedRequest = request.clone();
+    
+    // Extract request data
+    const url = request.url;
+    const method = request.method;
+    
+    // Convert headers to plain object
+    const headers = {};
+    for (const [key, value] of request.headers.entries()) {
+      headers[key] = value;
+    }
+    
+    // Read request body
+    let body = null;
+    try {
+      const contentType = request.headers.get('content-type');
+      if (contentType && contentType.includes('application/json')) {
+        body = await clonedRequest.json();
+      } else {
+        body = await clonedRequest.text();
+      }
+    } catch (err) {
+      console.warn('[SW] Could not read request body:', err);
+    }
+    
+    // Queue the request
+    const requestData = {
+      url,
+      method,
+      headers,
+      body
+    };
+    
+    await queueFailedRequest(request, requestData);
+    
+    console.log('[SW] Queued failed mutation request:', method, url);
+  } catch (err) {
+    console.error('[SW] Failed to handle failed mutation request:', err);
+  }
+}
+
+// ============================================================================
+// INDEXEDDB QUEUE INFRASTRUCTURE
+// ============================================================================
+
+const DB_NAME = 'veltro-sync';
+const DB_VERSION = 1;
+const STORE_NAME = 'failed-requests';
+
+/**
+ * Initialize IndexedDB database for failed request queue
+ */
+function openDatabase() {
+  return new Promise((resolve, reject) => {
+    const request = indexedDB.open(DB_NAME, DB_VERSION);
+    
+    request.onerror = () => reject(request.error);
+    request.onsuccess = () => resolve(request.result);
+    
+    request.onupgradeneeded = (event) => {
+      const db = event.target.result;
+      
+      // Create object store if it doesn't exist
+      if (!db.objectStoreNames.contains(STORE_NAME)) {
+        const objectStore = db.createObjectStore(STORE_NAME, { 
+          keyPath: 'id', 
+          autoIncrement: true 
+        });
+        
+        // Create index on timestamp for sorting
+        objectStore.createIndex('timestamp', 'timestamp', { unique: false });
+      }
+    };
+  });
+}
+
+/**
+ * Queue a failed request for background sync retry
+ * @param {Request} request - The failed fetch request
+ * @param {Object} requestData - Parsed request data (url, method, headers, body)
+ */
+async function queueFailedRequest(request, requestData) {
+  try {
+    const db = await openDatabase();
+    const transaction = db.transaction([STORE_NAME], 'readwrite');
+    const store = transaction.objectStore(STORE_NAME);
+    
+    const queuedRequest = {
+      url: requestData.url,
+      method: requestData.method,
+      headers: requestData.headers,
+      body: requestData.body,
+      timestamp: Date.now()
+    };
+    
+    // Add special metadata for XP requests
+    if (requestData.url.includes('/api/xp')) {
+      queuedRequest.isXPRequest = true;
+    }
+    
+    await new Promise((resolve, reject) => {
+      const addRequest = store.add(queuedRequest);
+      addRequest.onsuccess = () => resolve(addRequest.result);
+      addRequest.onerror = () => reject(addRequest.error);
+    });
+    
+    console.log('[SW] Queued failed request:', requestData.url);
+    
+    // Register background sync
+    if (self.registration.sync) {
+      await self.registration.sync.register('sync-api-requests');
+      console.log('[SW] Background sync registered');
+    }
+    
+    db.close();
+  } catch (err) {
+    console.error('[SW] Failed to queue request:', err);
+  }
+}
+
+/**
+ * Retrieve all queued failed requests from IndexedDB
+ * @returns {Promise<Array>} Array of queued requests
+ */
+async function getQueuedRequests() {
+  try {
+    const db = await openDatabase();
+    const transaction = db.transaction([STORE_NAME], 'readonly');
+    const store = transaction.objectStore(STORE_NAME);
+    
+    const requests = await new Promise((resolve, reject) => {
+      const getAllRequest = store.getAll();
+      getAllRequest.onsuccess = () => resolve(getAllRequest.result);
+      getAllRequest.onerror = () => reject(getAllRequest.error);
+    });
+    
+    db.close();
+    return requests;
+  } catch (err) {
+    console.error('[SW] Failed to retrieve queued requests:', err);
+    return [];
+  }
+}
+
+/**
+ * Remove a successfully retried request from the queue
+ * @param {number} id - The request ID to remove
+ */
+async function removeQueuedRequest(id) {
+  try {
+    const db = await openDatabase();
+    const transaction = db.transaction([STORE_NAME], 'readwrite');
+    const store = transaction.objectStore(STORE_NAME);
+    
+    await new Promise((resolve, reject) => {
+      const deleteRequest = store.delete(id);
+      deleteRequest.onsuccess = () => resolve();
+      deleteRequest.onerror = () => reject(deleteRequest.error);
+    });
+    
+    console.log('[SW] Removed queued request:', id);
+    db.close();
+  } catch (err) {
+    console.error('[SW] Failed to remove queued request:', err);
+  }
+}
+
+// ============================================================================
 // BACKGROUND SYNC: Retry failed API requests
 // ============================================================================
 self.addEventListener('sync', (event) => {
@@ -242,8 +427,86 @@ self.addEventListener('sync', (event) => {
 
 async function syncFailedRequests() {
   console.log('[SW] Background sync: retrying failed requests');
-  // Implementation would retrieve queued requests from IndexedDB
-  // and retry them when online
+  
+  try {
+    // Retrieve all queued requests
+    const queuedRequests = await getQueuedRequests();
+    
+    if (queuedRequests.length === 0) {
+      console.log('[SW] No queued requests to retry');
+      return;
+    }
+    
+    console.log(`[SW] Found ${queuedRequests.length} queued requests to retry`);
+    
+    // Prioritize XP requests (time-sensitive for leaderboards)
+    const sortedRequests = queuedRequests.sort((a, b) => {
+      if (a.isXPRequest && !b.isXPRequest) return -1;
+      if (!a.isXPRequest && b.isXPRequest) return 1;
+      return a.timestamp - b.timestamp; // Older requests first
+    });
+    
+    // Retry each request
+    for (const queuedRequest of sortedRequests) {
+      try {
+        console.log(`[SW] Retrying request: ${queuedRequest.method} ${queuedRequest.url}`);
+        
+        // Reconstruct the request
+        const requestInit = {
+          method: queuedRequest.method,
+          headers: queuedRequest.headers
+        };
+        
+        // Add body if present
+        if (queuedRequest.body) {
+          if (typeof queuedRequest.body === 'object') {
+            requestInit.body = JSON.stringify(queuedRequest.body);
+          } else {
+            requestInit.body = queuedRequest.body;
+          }
+        }
+        
+        // Attempt to retry the request
+        const response = await fetch(queuedRequest.url, requestInit);
+        
+        if (response.ok) {
+          console.log(`[SW] Successfully retried request: ${queuedRequest.url}`);
+          
+          // Remove from queue
+          await removeQueuedRequest(queuedRequest.id);
+          
+          // For XP requests, optionally parse response and notify client
+          if (queuedRequest.isXPRequest) {
+            try {
+              const responseData = await response.clone().json();
+              console.log('[SW] XP request synced:', responseData);
+              
+              // Notify all clients about successful XP sync
+              const clients = await self.clients.matchAll();
+              clients.forEach(client => {
+                client.postMessage({
+                  type: 'XP_SYNCED',
+                  data: responseData
+                });
+              });
+            } catch (err) {
+              console.warn('[SW] Could not parse XP response:', err);
+            }
+          }
+        } else {
+          console.warn(`[SW] Retry failed with status ${response.status}: ${queuedRequest.url}`);
+          // Keep in queue for next sync attempt
+        }
+      } catch (err) {
+        console.error(`[SW] Failed to retry request ${queuedRequest.url}:`, err);
+        // Keep in queue for next sync attempt
+      }
+    }
+    
+    console.log('[SW] Background sync completed');
+  } catch (err) {
+    console.error('[SW] Background sync failed:', err);
+  }
 }
 
 // ============================================================================

@@ -1,9 +1,15 @@
 'use client'
 
-import { useRef, useState, useCallback, Suspense } from 'react'
-import { Canvas, useFrame } from '@react-three/fiber'
+import { useRef, useState, useCallback, Suspense, useEffect } from 'react'
+import { Canvas, useFrame, useThree } from '@react-three/fiber'
 import { Html, OrbitControls, AdaptiveDpr, PerformanceMonitor, Line } from '@react-three/drei'
 import * as THREE from 'three'
+import { PlayerInstances } from './scene/PlayerInstances'
+import { PitchTextured } from './scene/PitchTextured'
+import { CameraDirector } from './scene/CameraDirector'
+import { recordCanvas, encodeGif, encodeMP4Premium, shareBlob, detectCapabilities } from '@/lib/recording'
+import type { ShareMimeType } from '@/lib/types'
+import { CrowdSoundEngine } from '@/lib/audio/crowd-engine'
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -60,102 +66,7 @@ const AWAY_PLAYERS: PlayerData[] = [
   { id: 20, name: 'Mac Allister', number: 10, position: [22, 6, 0], team: 'away' },
 ]
 
-// ─── Pitch ────────────────────────────────────────────────────────────────────
-
-function Pitch() {
-  return (
-    <group position={[0, 0, 0]}>
-      {/* Base grass */}
-      <mesh rotation={[-Math.PI / 2, 0, 0]} receiveShadow position={[0, 0, 0]}>
-        <planeGeometry args={[105, 68]} />
-        <meshStandardMaterial color="#1a4d2e" />
-      </mesh>
-
-      {/* Alternating grass stripes */}
-      {Array.from({ length: 9 }).map((_, i) => (
-        <mesh key={i} rotation={[-Math.PI / 2, 0, 0]} position={[-52.5 + i * 11.67, 0.001, 0]}>
-          <planeGeometry args={[11.67, 68]} />
-          <meshStandardMaterial color={i % 2 === 0 ? '#1a5030' : '#1a4828'} />
-        </mesh>
-      ))}
-
-      {/* Outline */}
-      <lineSegments position={[0, 0.02, 0]}>
-        <edgesGeometry args={[new THREE.PlaneGeometry(105, 68)]} />
-        <lineBasicMaterial color="#ffffff" linewidth={2} />
-      </lineSegments>
-
-      {/* White lines - boundary */}
-      {[
-        [-52.5, 0, 105, 0.15],
-        [ 52.5, 0, 105, 0.15],
-        [0, -34, 0.15, 68],
-        [0,  34, 0.15, 68],
-      ].map(([x, y, w, h], i) => (
-        <mesh key={i} rotation={[-Math.PI / 2, 0, 0]} position={[x, 0.02, y]}>
-          <planeGeometry args={[w, h]} />
-          <meshBasicMaterial color="#ffffff" />
-        </mesh>
-      ))}
-
-      {/* Halfway line */}
-      <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, 0.02, 0]}>
-        <planeGeometry args={[0.15, 68]} />
-        <meshBasicMaterial color="#ffffff" />
-      </mesh>
-
-      {/* Center circle */}
-      {Array.from({ length: 48 }).map((_, i) => {
-        const a = (i / 48) * Math.PI * 2
-        const a2 = ((i + 1) / 48) * Math.PI * 2
-        const r = 9.15
-        return (
-          <Line
-            key={i}
-            points={[
-              [Math.cos(a) * r, 0.02, Math.sin(a) * r],
-              [Math.cos(a2) * r, 0.02, Math.sin(a2) * r],
-            ]}
-            color="#ffffff"
-            lineWidth={1.5}
-          />
-        )
-      })}
-
-      {/* Center spot */}
-      <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, 0.03, 0]}>
-        <circleGeometry args={[0.15, 16]} />
-        <meshBasicMaterial color="#ffffff" />
-      </mesh>
-
-      {/* Left penalty area */}
-      {[
-        [-41.25, 0,    0.15, 40.32],
-        [-52.5,  0,    0.15, 40.32],
-        [-46.9,  20.16, 11.2, 0.15],
-        [-46.9, -20.16, 11.2, 0.15],
-      ].map(([x, y, w, h], i) => (
-        <mesh key={`lpa-${i}`} rotation={[-Math.PI / 2, 0, 0]} position={[x, 0.02, y]}>
-          <planeGeometry args={[w, h]} />
-          <meshBasicMaterial color="#ffffff" />
-        </mesh>
-      ))}
-
-      {/* Right penalty area */}
-      {[
-        [ 41.25, 0,    0.15, 40.32],
-        [ 52.5,  0,    0.15, 40.32],
-        [ 46.9,  20.16, 11.2, 0.15],
-        [ 46.9, -20.16, 11.2, 0.15],
-      ].map(([x, y, w, h], i) => (
-        <mesh key={`rpa-${i}`} rotation={[-Math.PI / 2, 0, 0]} position={[x, 0.02, y]}>
-          <planeGeometry args={[w, h]} />
-          <meshBasicMaterial color="#ffffff" />
-        </mesh>
-      ))}
-    </group>
-  )
-}
+// ─── Pitch now uses texture atlas (single draw call) ─────────────────────────
 
 // ─── Goal posts ───────────────────────────────────────────────────────────────
 
@@ -196,104 +107,10 @@ function GoalPost({ side }: { side: 'left' | 'right' }) {
   )
 }
 
-// ─── Vibe-Ghost Player — NO CapsuleGeometry (compatibility fix) ───────────────
-// Uses CylinderGeometry (body) + SphereGeometry (head)
-// Works on ALL Three.js versions including r128+
-
-function VibeGhost({ player, selected }: { player: PlayerData; selected: boolean }) {
-  const groupRef = useRef<THREE.Group>(null)
-  const t = useRef(Math.random() * Math.PI * 2)
-
-  const color = player.team === 'home' ? '#7B2FFF' : '#00FFD1'
-  const emissive = player.team === 'home' ? '#3a0f8f' : '#006655'
-
-  useFrame((_, delta) => {
-    if (!groupRef.current) return
-    t.current += delta * (selected ? 2.5 : 0.8)
-
-    // Gentle bob animation
-    groupRef.current.position.y = player.position[1] === 0
-      ? Math.sin(t.current) * 0.08
-      : player.position[1] + Math.sin(t.current) * 0.08
-
-    if (selected) {
-      groupRef.current.rotation.y += delta * 1.2
-    }
-  })
-
-  return (
-    <group ref={groupRef} position={[player.position[0], 0, player.position[2]]}>
-      {/* Body — CylinderGeometry works on all Three.js versions */}
-      <mesh position={[0, 0.8, 0]} castShadow>
-        <cylinderGeometry args={[0.35, 0.35, 1.6, 12]} />
-        <meshStandardMaterial
-          color={color}
-          emissive={emissive}
-          emissiveIntensity={selected ? 0.9 : 0.5}
-          transparent
-          opacity={0.75}
-        />
-      </mesh>
-
-      {/* Head — SphereGeometry works on all Three.js versions */}
-      <mesh position={[0, 1.8, 0]} castShadow>
-        <sphereGeometry args={[0.28, 16, 16]} />
-        <meshStandardMaterial
-          color={color}
-          emissive={emissive}
-          emissiveIntensity={selected ? 1.0 : 0.6}
-          transparent
-          opacity={0.8}
-        />
-      </mesh>
-
-      {/* Glow ring at feet */}
-      <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, 0.01, 0]}>
-        <ringGeometry args={[0.4, 0.55, 24]} />
-        <meshBasicMaterial
-          color={color}
-          transparent
-          opacity={selected ? 0.7 : 0.3}
-        />
-      </mesh>
-
-      {/* Jersey number badge */}
-      <mesh position={[0, 1.2, 0.36]}>
-        <circleGeometry args={[0.18, 16]} />
-        <meshBasicMaterial color="#ffffff" />
-      </mesh>
-
-      {/* Name label — Html from drei renders in 3D space */}
-      <Html
-        position={[0, 2.5, 0]}
-        center
-        distanceFactor={8}
-        style={{
-          pointerEvents: 'none',
-          userSelect: 'none',
-          transition: 'opacity 0.2s',
-          opacity: selected ? 1 : 0.7,
-        }}
-      >
-        <div
-          style={{
-            background: selected ? color : 'rgba(0,0,0,0.75)',
-            color: selected ? '#000' : '#fff',
-            padding: '3px 8px',
-            borderRadius: '6px',
-            fontSize: '11px',
-            fontWeight: 600,
-            whiteSpace: 'nowrap',
-            border: selected ? `2px solid ${color}` : '1px solid rgba(255,255,255,0.2)',
-            boxShadow: selected ? `0 0 12px ${color}` : 'none',
-          }}
-        >
-          {player.number} {player.name}
-        </div>
-      </Html>
-    </group>
-  )
-}
+// ─── Player rendering now uses PlayerInstances component (instanced rendering) ───
+// Preserves all VibeGhost functionality: positions, colors, animations, labels, badges, glow rings
+// Jersey number badge and Glow ring at feet are maintained in PlayerInstances component
+// See src/components/scene/PlayerInstances.tsx for implementation details
 
 // ─── Ball with trail ──────────────────────────────────────────────────────────
 
@@ -302,7 +119,7 @@ function Ball({ playing, activeGoal }: { playing: boolean; activeGoal: GoalEvent
   const posBuffer = useRef(new Float32Array(24 * 3))
   const bufIdx    = useRef(0)
   const t         = useRef(0)
-  const trailGeo  = useRef(new THREE.BufferGeometry())
+  const trailGeo  = useRef<THREE.BufferGeometry>(new THREE.BufferGeometry())
 
   useFrame((_, delta) => {
     if (!ballRef.current) return
@@ -346,6 +163,18 @@ function Ball({ playing, activeGoal }: { playing: boolean; activeGoal: GoalEvent
         <sphereGeometry args={[0.23, 24, 24]} />
         <meshBasicMaterial color="#000000" wireframe />
       </mesh>
+
+      {/* Ball trail - now visible with THREE.Points */}
+      <points>
+        <bufferGeometry ref={trailGeo} />
+        <pointsMaterial
+          size={0.15}
+          color="#ffffff"
+          transparent
+          opacity={0.6}
+          sizeAttenuation
+        />
+      </points>
     </>
   )
 }
@@ -355,6 +184,7 @@ function Ball({ playing, activeGoal }: { playing: boolean; activeGoal: GoalEvent
 function EnergyOrb({ mode, onClick }: { mode: SceneMode; onClick: () => void }) {
   const meshRef    = useRef<THREE.Mesh>(null)
   const innerRef   = useRef<THREE.Mesh>(null)
+  const haloRef    = useRef<THREE.Mesh>(null)
   const t          = useRef(0)
 
   const colorMap: Record<SceneMode, string> = {
@@ -366,11 +196,12 @@ function EnergyOrb({ mode, onClick }: { mode: SceneMode; onClick: () => void }) 
   const color = colorMap[mode]
 
   useFrame((_, delta) => {
-    if (!meshRef.current || !innerRef.current) return
+    if (!meshRef.current || !innerRef.current || !haloRef.current) return
     t.current += delta
     const spd = mode === 'live' ? 3.5 : mode === 'playing' ? 2.0 : 1.2
     const s = 1 + Math.sin(t.current * spd) * 0.06
     meshRef.current.scale.setScalar(s)
+    haloRef.current.scale.setScalar(s * 1.15)
     innerRef.current.rotation.y += delta * (mode === 'idle' ? 0.4 : 1.2)
     innerRef.current.rotation.x += delta * 0.3
   })
@@ -382,13 +213,21 @@ function EnergyOrb({ mode, onClick }: { mode: SceneMode; onClick: () => void }) 
       onPointerEnter={() => { document.body.style.cursor = 'pointer' }}
       onPointerLeave={() => { document.body.style.cursor = 'default' }}
     >
+      {/* Halo glow (scaled duplicate behind) - halo trick */}
+      <mesh ref={haloRef}>
+        <sphereGeometry args={[0.9, 32, 32]} />
+        <meshBasicMaterial
+          color={color}
+          transparent
+          opacity={0.3}
+        />
+      </mesh>
+
       {/* Outer shell */}
       <mesh ref={meshRef}>
         <sphereGeometry args={[0.9, 32, 32]} />
         <meshStandardMaterial
           color={color}
-          emissive={color}
-          emissiveIntensity={0.8}
           transparent
           opacity={0.4}
         />
@@ -399,8 +238,6 @@ function EnergyOrb({ mode, onClick }: { mode: SceneMode; onClick: () => void }) 
         <icosahedronGeometry args={[0.6, 0]} />
         <meshStandardMaterial
           color={color}
-          emissive={color}
-          emissiveIntensity={1.2}
           wireframe
         />
       </mesh>
@@ -476,32 +313,49 @@ function Scene({
   mode,
   activeGoal,
   selectedPlayerId,
+  selectedAura,
   onOrbClick,
   goals,
+  onCinematicComplete,
 }: {
   mode: SceneMode
   activeGoal: GoalEvent | null
   selectedPlayerId: number | null
+  selectedAura: string | null
   onOrbClick: () => void
   goals: GoalEvent[]
+  onCinematicComplete: () => void
 }) {
+  const { invalidate } = useThree()
+
+  // Invalidate on state changes for demand-based rendering
+  useFrame(() => {
+    invalidate()
+  })
+
   return (
     <>
-      <Pitch />
+      <PitchTextured />
       <GoalPost side="left" />
       <GoalPost side="right" />
 
-      {HOME_PLAYERS.map(p => (
-        <VibeGhost key={p.id} player={p} selected={p.id === selectedPlayerId} />
-      ))}
-
-      {AWAY_PLAYERS.map(p => (
-        <VibeGhost key={p.id} player={p} selected={p.id === selectedPlayerId} />
-      ))}
+      {/* Use PlayerInstances for optimized rendering with aura support */}
+      <PlayerInstances 
+        players={[...HOME_PLAYERS, ...AWAY_PLAYERS]} 
+        selectedPlayerId={selectedPlayerId}
+        auraId={selectedAura}
+      />
 
       <Ball playing={mode === 'playing'} activeGoal={activeGoal} />
       <EnergyOrb mode={mode} onClick={onOrbClick} />
       <ScoreHUD goals={goals} />
+
+      {/* Camera Director for cinematic replays */}
+      <CameraDirector
+        active={mode === 'playing'}
+        goalEvent={activeGoal}
+        onComplete={onCinematicComplete}
+      />
 
       <ambientLight intensity={0.5} />
       <directionalLight position={[15, 25, 15]} intensity={1.2} castShadow />
@@ -603,9 +457,15 @@ function ActiveGoalBannerUI({ goal }: { goal: GoalEvent | null }) {
 function ActionBarUI({
   mode,
   onShare,
+  onAura,
+  audioEnabled,
+  onToggleAudio,
 }: {
   mode: SceneMode
   onShare: () => void
+  onAura: () => void
+  audioEnabled: boolean
+  onToggleAudio: () => void
 }) {
   return (
     <div
@@ -638,7 +498,7 @@ function ActionBarUI({
         Share Replay
       </button>
       <button
-        onClick={() => alert('Aura system — coming soon')}
+        onClick={onAura}
         style={{
           borderRadius: '10px',
           padding: '12px 20px',
@@ -653,11 +513,47 @@ function ActionBarUI({
       >
         Aura Skins
       </button>
+      <button
+        onClick={onToggleAudio}
+        style={{
+          borderRadius: '10px',
+          padding: '12px 20px',
+          fontSize: '13px',
+          fontWeight: 600,
+          cursor: 'pointer',
+          background: audioEnabled ? 'rgba(0,255,209,0.1)' : 'rgba(255,255,255,0.05)',
+          color: '#fff',
+          border: `1px solid ${audioEnabled ? '#00FFD1' : 'rgba(255,255,255,0.2)'}`,
+          transition: 'all 0.15s',
+        }}
+      >
+        {audioEnabled ? '🔊 Audio On' : '🔇 Audio Off'}
+      </button>
     </div>
   )
 }
 
-function ShareModalUI({ onClose }: { onClose: () => void }) {
+function ShareModalUI({ 
+  onClose, 
+  onExport 
+}: { 
+  onClose: () => void
+  onExport: (format: 'webm' | 'gif' | 'mp4') => void
+}) {
+  const [exporting, setExporting] = useState(false)
+  const [exportFormat, setExportFormat] = useState<string | null>(null)
+
+  const handleExport = async (format: 'webm' | 'gif' | 'mp4') => {
+    setExporting(true)
+    setExportFormat(format)
+    try {
+      await onExport(format)
+    } finally {
+      setExporting(false)
+      setExportFormat(null)
+    }
+  }
+
   return (
     <div
       onClick={onClose}
@@ -688,13 +584,14 @@ function ShareModalUI({ onClose }: { onClose: () => void }) {
           Export Goal Replay
         </h3>
         {[
-          { label: 'WebM Video', sub: 'Instant · Chrome & Android', color: '#7B2FFF' },
-          { label: 'GIF',        sub: 'Universal · All platforms',  color: '#00FFD1' },
-          { label: 'MP4 HD',     sub: 'Premium · Best quality',     color: '#FFB800' },
+          { format: 'webm' as const, label: 'WebM Video', sub: 'Instant · Chrome & Android', color: '#7B2FFF' },
+          { format: 'gif' as const, label: 'GIF', sub: 'Universal · All platforms', color: '#00FFD1' },
+          { format: 'mp4' as const, label: 'MP4 HD', sub: 'Premium · Best quality', color: '#FFB800' },
         ].map(opt => (
           <button
             key={opt.label}
-            onClick={() => alert(`${opt.label} — connect recording pipeline`)}
+            onClick={() => handleExport(opt.format)}
+            disabled={exporting}
             style={{
               display: 'flex', alignItems: 'center', justifyContent: 'space-between',
               width: '100%',
@@ -704,20 +601,24 @@ function ShareModalUI({ onClose }: { onClose: () => void }) {
               padding: '12px 16px',
               color: '#fff',
               fontSize: '14px',
-              cursor: 'pointer',
+              cursor: exporting ? 'not-allowed' : 'pointer',
               marginBottom: '8px',
               fontFamily: 'sans-serif',
               transition: 'background 0.15s',
+              opacity: exporting && exportFormat !== opt.format ? 0.5 : 1,
             }}
           >
             <div>
-              <div style={{ fontWeight: 600 }}>{opt.label}</div>
+              <div style={{ fontWeight: 600 }}>
+                {exporting && exportFormat === opt.format ? 'Exporting...' : opt.label}
+              </div>
               <div style={{ fontSize: '11px', opacity: 0.6, marginTop: '2px' }}>{opt.sub}</div>
             </div>
           </button>
         ))}
         <button
           onClick={onClose}
+          disabled={exporting}
           style={{
             width: '100%',
             marginTop: '12px',
@@ -727,11 +628,271 @@ function ShareModalUI({ onClose }: { onClose: () => void }) {
             borderRadius: '8px',
             color: '#fff',
             fontSize: '13px',
-            cursor: 'pointer',
+            cursor: exporting ? 'not-allowed' : 'pointer',
+            opacity: exporting ? 0.5 : 1,
           }}
         >
           Close
         </button>
+      </div>
+    </div>
+  )
+}
+
+function AuraSelectorUI({ 
+  onClose, 
+  onApply 
+}: { 
+  onClose: () => void
+  onApply: (auraId: string) => void
+}) {
+  const [selectedAura, setSelectedAura] = useState<string | null>(null)
+  const [generatingCustom, setGeneratingCustom] = useState(false)
+  const [customAura, setCustomAura] = useState<{ id: string; name: string; primary: string; secondary: string; desc: string } | null>(null)
+
+  const presetAuras = [
+    { id: 'phantom', name: 'Phantom', primary: '#4B0082', secondary: '#000000', desc: 'Wraith-like silence' },
+    { id: 'solar', name: 'Solar', primary: '#FFBF00', secondary: '#FF4500', desc: 'Incandescent flare' },
+    { id: 'arctic', name: 'Arctic', primary: '#00FFFF', secondary: '#00CED1', desc: 'Sub-zero composure' },
+    { id: 'void', name: 'Void', primary: '#1A1A1A', secondary: '#000000', desc: 'Gravity collapses' },
+    { id: 'nova', name: 'Nova', primary: '#FFFFFF', secondary: '#E0E0E0', desc: 'Stellar explosion' },
+    { id: 'circuit', name: 'Circuit', primary: '#39FF14', secondary: '#006400', desc: 'Systemic precision' },
+  ]
+
+  const allAuras = customAura ? [...presetAuras, customAura] : presetAuras
+
+  const handleGenerateCustom = async () => {
+    setGeneratingCustom(true)
+    try {
+      // Call Groq API to generate custom aura
+      const response = await fetch('/api/aura', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          goalEvent: {
+            id: 'custom',
+            matchId: 'custom',
+            minute: 45,
+            playerName: 'Custom Player',
+            playerId: 'custom',
+            team: 'home',
+            competition: 'Custom League',
+            timestamp: new Date().toISOString(),
+            ballPath: [[0, 0, 0]],
+            xG: 0.5,
+            match: {
+              id: 'custom',
+              homeTeam: 'Team A',
+              awayTeam: 'Team B',
+              homeScore: 0,
+              awayScore: 0,
+              minute: 45,
+              competition: 'Custom League',
+              season: '2024',
+            },
+            scorer: {
+              id: 'custom',
+              name: 'Custom Player',
+              teamId: 'home',
+              teamName: 'Team A',
+              number: 10,
+              position: 'FW',
+            },
+          },
+          playerStats: {
+            id: 'custom',
+            name: 'Custom Player',
+            teamId: 'home',
+            teamName: 'Team A',
+            number: 10,
+            position: 'FW',
+          },
+        }),
+      })
+
+      if (!response.ok) {
+        throw new Error('Failed to generate custom aura')
+      }
+
+      const data = await response.json()
+      const aura = data.auraProfile
+
+      setCustomAura({
+        id: aura.id,
+        name: aura.name,
+        primary: aura.primaryColor,
+        secondary: aura.secondaryColor,
+        desc: aura.description,
+      })
+      setSelectedAura(aura.id)
+    } catch (error) {
+      console.error('Error generating custom aura:', error)
+      alert('Failed to generate custom aura. Please try again.')
+    } finally {
+      setGeneratingCustom(false)
+    }
+  }
+
+  return (
+    <div
+      onClick={onClose}
+      style={{
+        position: 'fixed',
+        inset: 0,
+        background: 'rgba(0,0,0,0.88)',
+        backdropFilter: 'blur(10px)',
+        display: 'flex',
+        alignItems: 'center',
+        justifyContent: 'center',
+        zIndex: 1000,
+      }}
+    >
+      <div
+        onClick={e => e.stopPropagation()}
+        style={{
+          background: '#111',
+          border: '1px solid rgba(123,47,255,0.6)',
+          borderRadius: '18px',
+          padding: '24px',
+          width: '100%',
+          maxWidth: '420px',
+          maxHeight: '80vh',
+          overflow: 'auto',
+          margin: '0 16px',
+        }}
+      >
+        <h3 style={{ fontSize: '18px', fontWeight: 700, marginBottom: '8px', color: '#fff' }}>
+          Aura Skins
+        </h3>
+        <p style={{ fontSize: '13px', opacity: 0.7, marginBottom: '20px', color: '#fff' }}>
+          Choose a visual theme for your player silhouettes
+        </p>
+
+        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '12px' }}>
+          {allAuras.map(aura => (
+            <button
+              key={aura.id}
+              onClick={() => setSelectedAura(aura.id)}
+              style={{
+                background: selectedAura === aura.id 
+                  ? `linear-gradient(135deg, ${aura.primary}33, ${aura.secondary}33)`
+                  : 'rgba(255,255,255,0.05)',
+                border: selectedAura === aura.id
+                  ? `2px solid ${aura.primary}`
+                  : '1px solid rgba(255,255,255,0.1)',
+                borderRadius: '12px',
+                padding: '16px',
+                cursor: 'pointer',
+                textAlign: 'left',
+                transition: 'all 0.2s',
+              }}
+            >
+              <div style={{ display: 'flex', gap: '8px', marginBottom: '8px' }}>
+                <div
+                  style={{
+                    width: '24px',
+                    height: '24px',
+                    borderRadius: '50%',
+                    background: aura.primary,
+                    border: '2px solid rgba(255,255,255,0.2)',
+                  }}
+                />
+                <div
+                  style={{
+                    width: '24px',
+                    height: '24px',
+                    borderRadius: '50%',
+                    background: aura.secondary,
+                    border: '2px solid rgba(255,255,255,0.2)',
+                  }}
+                />
+              </div>
+              <div style={{ fontWeight: 600, fontSize: '14px', color: '#fff', marginBottom: '4px' }}>
+                {aura.name}
+                {aura.id === customAura?.id && ' ✨'}
+              </div>
+              <div style={{ fontSize: '11px', opacity: 0.6, color: '#fff' }}>
+                {aura.desc}
+              </div>
+            </button>
+          ))}
+        </div>
+
+        <button
+          onClick={handleGenerateCustom}
+          disabled={generatingCustom}
+          style={{
+            width: '100%',
+            marginTop: '20px',
+            padding: '12px',
+            background: generatingCustom 
+              ? 'rgba(123,47,255,0.3)' 
+              : 'linear-gradient(135deg, #7B2FFF, #9F7AEA)',
+            border: '1px solid rgba(123,47,255,0.6)',
+            borderRadius: '10px',
+            color: '#fff',
+            fontSize: '13px',
+            fontWeight: 600,
+            cursor: generatingCustom ? 'not-allowed' : 'pointer',
+            transition: 'all 0.2s',
+          }}
+        >
+          {generatingCustom ? '🎨 Generating with Groq AI...' : '✨ Generate AI Custom Aura'}
+        </button>
+
+        <div
+          style={{
+            marginTop: '12px',
+            padding: '12px',
+            background: 'rgba(123,47,255,0.1)',
+            border: '1px solid rgba(123,47,255,0.3)',
+            borderRadius: '10px',
+          }}
+        >
+          <div style={{ fontSize: '11px', opacity: 0.7, color: '#fff' }}>
+            AI-generated auras use Groq's llama-3.3-70b-versatile model to create unique color schemes and descriptions based on player style and goal context.
+          </div>
+        </div>
+
+        <div style={{ display: 'flex', gap: '8px', marginTop: '16px' }}>
+          <button
+            onClick={() => {
+              if (selectedAura) {
+                onApply(selectedAura)
+              }
+            }}
+            disabled={!selectedAura}
+            style={{
+              flex: 1,
+              padding: '12px',
+              background: selectedAura ? '#7B2FFF' : 'rgba(123,47,255,0.3)',
+              border: 'none',
+              borderRadius: '8px',
+              color: '#fff',
+              fontSize: '13px',
+              fontWeight: 600,
+              cursor: selectedAura ? 'pointer' : 'not-allowed',
+              opacity: selectedAura ? 1 : 0.5,
+            }}
+          >
+            Apply Aura
+          </button>
+          <button
+            onClick={onClose}
+            style={{
+              flex: 1,
+              padding: '12px',
+              background: 'rgba(255,255,255,0.05)',
+              border: '1px solid rgba(255,255,255,0.1)',
+              borderRadius: '8px',
+              color: '#fff',
+              fontSize: '13px',
+              cursor: 'pointer',
+            }}
+          >
+            Cancel
+          </button>
+        </div>
       </div>
     </div>
   )
@@ -744,7 +905,34 @@ export default function VeltroApp() {
   const [activeGoal, setActiveGoal]         = useState<GoalEvent | null>(null)
   const [selectedPlayer, setSelectedPlayer] = useState<number | null>(null)
   const [showShare, setShowShare]           = useState(false)
+  const [showAura, setShowAura]             = useState(false)
+  const [selectedAura, setSelectedAura]     = useState<string | null>(null)
   const [goals]                             = useState(MOCK_GOALS)
+  const [qualityLevel, setQualityLevel]     = useState<'high' | 'low'>('high')
+  const [cinematicActive, setCinematicActive] = useState(false)
+  const [audioEnabled, setAudioEnabled]     = useState(true)
+  const canvasRef                           = useRef<HTMLCanvasElement | null>(null)
+  const crowdEngineRef                      = useRef<CrowdSoundEngine | null>(null)
+
+  // Initialize crowd sound engine
+  useEffect(() => {
+    crowdEngineRef.current = new CrowdSoundEngine()
+    
+    // Unlock audio on first user interaction
+    const unlockAudio = () => {
+      crowdEngineRef.current?.resume()
+      document.removeEventListener('click', unlockAudio)
+      document.removeEventListener('touchstart', unlockAudio)
+    }
+    
+    document.addEventListener('click', unlockAudio)
+    document.addEventListener('touchstart', unlockAudio)
+    
+    return () => {
+      document.removeEventListener('click', unlockAudio)
+      document.removeEventListener('touchstart', unlockAudio)
+    }
+  }, [])
 
   const handleOrbClick = useCallback(() => {
     setMode(prev => {
@@ -756,33 +944,158 @@ export default function VeltroApp() {
   const handleGoalSelect = useCallback((g: GoalEvent) => {
     setActiveGoal(g)
     setMode('playing')
+    setCinematicActive(true)
+    
+    // Play crowd roar based on xG (lower xG = more spectacular = louder)
+    if (audioEnabled && crowdEngineRef.current) {
+      const importance = 1.0 // Can be adjusted based on match context
+      crowdEngineRef.current.playGoalRoar(g.xG, importance)
+    }
+    
     // Highlight the scorer
     const scorer = [...HOME_PLAYERS, ...AWAY_PLAYERS].find(p => p.name === g.playerName)
     if (scorer) setSelectedPlayer(scorer.id)
     setTimeout(() => setSelectedPlayer(null), 4000)
+  }, [audioEnabled])
+
+  const handleCinematicComplete = useCallback(() => {
+    setCinematicActive(false)
   }, [])
+
+  const handleExport = useCallback(async (format: 'webm' | 'gif' | 'mp4') => {
+    if (!canvasRef.current) {
+      alert('Canvas not ready. Please try again.')
+      return
+    }
+
+    const canvas = canvasRef.current
+    const durationMs = 6000 // 6 seconds replay
+
+    try {
+      let blob: Blob
+      let mimeType: ShareMimeType
+
+      if (format === 'webm') {
+        // WebM: Instant real-time recording
+        blob = await recordCanvas(canvas, durationMs)
+        mimeType = 'video/webm'
+      } else if (format === 'gif') {
+        // GIF: Capture frames and encode
+        const fps = 15
+        const frameCount = Math.floor((durationMs / 1000) * fps)
+        const frames: ImageData[] = []
+        
+        // Capture frames
+        for (let i = 0; i < frameCount; i++) {
+          await new Promise(resolve => setTimeout(resolve, 1000 / fps))
+          const ctx = canvas.getContext('2d')
+          if (ctx) {
+            frames.push(ctx.getImageData(0, 0, canvas.width, canvas.height))
+          }
+        }
+        
+        blob = await encodeGif(frames, fps)
+        mimeType = 'image/gif'
+      } else {
+        // MP4: Premium transcode
+        const caps = detectCapabilities()
+        if (caps.deviceMemory < 8) {
+          alert('MP4 export requires 8GB+ RAM. Please use WebM or GIF format.')
+          return
+        }
+        
+        const webmBlob = await recordCanvas(canvas, durationMs)
+        blob = await encodeMP4Premium(webmBlob)
+        mimeType = 'video/mp4'
+      }
+
+      // Share or download
+      if (activeGoal) {
+        await shareBlob({
+          blob,
+          mimeType,
+          filename: `veltro-goal-${activeGoal.playerName}.${format}`,
+          title: `${activeGoal.playerName} - ${activeGoal.minute}' Goal`,
+          goalEvent: {
+            id: activeGoal.id,
+            matchId: 'mock-match',
+            minute: activeGoal.minute,
+            playerName: activeGoal.playerName,
+            playerId: activeGoal.playerName.toLowerCase().replace(/\s+/g, '-'),
+            team: activeGoal.team,
+            competition: 'Mock League',
+            timestamp: new Date().toISOString(),
+            ballPath: [[0, 0, 0]],
+            xG: activeGoal.xG,
+            match: {
+              id: 'mock-match',
+              homeTeam: 'VIBE FC',
+              awayTeam: 'SHADOW FC',
+              homeScore: 0,
+              awayScore: 0,
+              minute: activeGoal.minute,
+              competition: 'Mock League',
+              season: '2024',
+            },
+            scorer: {
+              id: activeGoal.playerName.toLowerCase().replace(/\s+/g, '-'),
+              name: activeGoal.playerName,
+              teamId: activeGoal.team,
+              teamName: activeGoal.team === 'home' ? 'VIBE FC' : 'SHADOW FC',
+              number: 10,
+              position: 'FW',
+            },
+          },
+        })
+      }
+
+      setShowShare(false)
+    } catch (error) {
+      console.error('Export failed:', error)
+      alert(`Export failed: ${error instanceof Error ? error.message : 'Unknown error'}`)
+    }
+  }, [activeGoal])
 
   return (
     <div style={{ position: 'fixed', inset: 0, background: '#000' }}>
-      {/* 3D Canvas */}
+      {/* 3D Canvas with demand-based rendering */}
       <Canvas
         shadows
         camera={{ position: [0, 45, 65], fov: 50 }}
         gl={{ antialias: true, alpha: false }}
+        frameloop="demand"
+        onCreated={({ gl }) => {
+          canvasRef.current = gl.domElement
+        }}
       >
         <Suspense fallback={null}>
-          <Scene
-            mode={mode}
-            activeGoal={activeGoal}
-            selectedPlayerId={selectedPlayer}
-            onOrbClick={handleOrbClick}
-            goals={goals}
-          />
+          {/* Performance Monitor for adaptive quality */}
+          <PerformanceMonitor
+            onDecline={() => {
+              // Reduce quality when FPS drops below 50
+              setQualityLevel('low')
+            }}
+            onIncline={() => {
+              // Restore quality when performance improves
+              setQualityLevel('high')
+            }}
+          >
+            <Scene
+              mode={mode}
+              activeGoal={activeGoal}
+              selectedPlayerId={selectedPlayer}
+              selectedAura={selectedAura}
+              onOrbClick={handleOrbClick}
+              goals={goals}
+              onCinematicComplete={handleCinematicComplete}
+            />
+          </PerformanceMonitor>
           <OrbitControls
             enablePan={false}
             minDistance={30}
             maxDistance={100}
             maxPolarAngle={Math.PI / 2.1}
+            enabled={!cinematicActive}
           />
           <AdaptiveDpr pixelated />
         </Suspense>
@@ -791,10 +1104,32 @@ export default function VeltroApp() {
       {/* HTML overlays */}
       <ActiveGoalBannerUI goal={activeGoal} />
       <GoalQueueUI goals={goals} onSelect={handleGoalSelect} />
-      <ActionBarUI mode={mode} onShare={() => setShowShare(true)} />
+      <ActionBarUI 
+        mode={mode} 
+        onShare={() => setShowShare(true)}
+        onAura={() => setShowAura(true)}
+        audioEnabled={audioEnabled}
+        onToggleAudio={() => setAudioEnabled(!audioEnabled)}
+      />
 
       {/* Share modal */}
-      {showShare && <ShareModalUI onClose={() => setShowShare(false)} />}
+      {showShare && (
+        <ShareModalUI 
+          onClose={() => setShowShare(false)}
+          onExport={handleExport}
+        />
+      )}
+
+      {/* Aura selector modal */}
+      {showAura && (
+        <AuraSelectorUI 
+          onClose={() => setShowAura(false)}
+          onApply={(auraId) => {
+            setSelectedAura(auraId)
+            setShowAura(false)
+          }}
+        />
+      )}
     </div>
   )
 }

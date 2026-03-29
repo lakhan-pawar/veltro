@@ -19,6 +19,50 @@ const FREE_DAILY_LIMIT = 3;
 const RATE_LIMIT_WINDOW = 24 * 60 * 60; // 24 hours in seconds
 
 /**
+ * GET /api/aura?id={auraId}
+ * Retrieves a previously generated custom aura by ID.
+ * 
+ * Query params:
+ * - id: string (aura ID)
+ * 
+ * Response:
+ * - auraProfile: AuraProfile (if found)
+ * - error: string (if not found)
+ */
+export async function GET(request: NextRequest) {
+  try {
+    const { searchParams } = new URL(request.url);
+    const auraId = searchParams.get("id");
+
+    if (!auraId) {
+      return NextResponse.json(
+        { error: "Missing aura ID" },
+        { status: 400 }
+      );
+    }
+
+    // Retrieve aura from Redis
+    const auraKey = formatKey("aura", auraId);
+    const aura = await get<AuraProfile>(auraKey);
+
+    if (!aura) {
+      return NextResponse.json(
+        { error: "Aura not found" },
+        { status: 404 }
+      );
+    }
+
+    return NextResponse.json({ auraProfile: aura });
+  } catch (error) {
+    console.error("[Aura API] Retrieval failed", error);
+    return NextResponse.json(
+      { error: "Failed to retrieve aura" },
+      { status: 500 }
+    );
+  }
+}
+
+/**
  * POST /api/aura
  * Generates a custom aura based on goal event and player stats.
  * 
@@ -64,11 +108,15 @@ export async function POST(request: NextRequest) {
     // Generate aura
     const aura = await generateAuraProfile(goalEvent, playerStats);
 
+    // Store aura in Redis (30 days TTL)
+    const auraKey = formatKey("aura", aura.id);
+    await set(auraKey, aura, 30 * 24 * 60 * 60);
+
     // Increment rate limit counter
     await set(rateLimitKey, currentCount + 1, RATE_LIMIT_WINDOW);
 
     return NextResponse.json({
-      aura,
+      auraProfile: aura,
       limitReached: false,
       remaining: FREE_DAILY_LIMIT - currentCount - 1,
     });

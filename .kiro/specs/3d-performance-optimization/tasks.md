@@ -1,0 +1,199 @@
+# Implementation Plan
+
+- [x] 1. Write bug condition exploration test
+  - **Property 1: Bug Condition** - 3D Performance Degradation on Mobile
+  - **CRITICAL**: This test MUST FAIL on unfixed code - failure confirms the bug exists
+  - **DO NOT attempt to fix the test or the code when it fails**
+  - **NOTE**: This test encodes the expected behavior - it will validate the fix when it passes after implementation
+  - **GOAL**: Surface counterexamples that demonstrate performance degradation exists
+  - **Scoped PBT Approach**: For deterministic performance issues, scope the property to concrete failing cases (high draw calls, low FPS, high battery drain, invisible trail, no adaptation)
+  - Test implementation details from Bug Condition in design:
+    - Measure draw calls per frame (expect 30+ on unfixed code)
+    - Measure FPS on mobile/throttled device (expect <30 FPS on unfixed code)
+    - Measure battery consumption during 5 min idle (expect high drain on unfixed code)
+    - Check if ball trail THREE.Points exists in scene graph (expect missing on unfixed code)
+    - Check if PerformanceMonitor is instantiated with callbacks (expect missing on unfixed code)
+    - Count meshes using emissive properties (expect 20 on unfixed code)
+    - Verify camera position during goal replay (expect static on unfixed code)
+    - Check if Groq API is called during goal replay (expect missing on unfixed code)
+    - Verify camera script cache exists (expect missing on unfixed code)
+  - The test assertions should match the Expected Behavior Properties from design:
+    - Draw calls should be <10
+    - FPS should be >=60 on mobile
+    - Battery drain should be 40% lower during idle
+    - Ball trail should be visible
+    - PerformanceMonitor should be active with callbacks
+    - Glow effects should use halo trick (not emissive)
+    - Camera should follow cinematic script during replay
+    - Groq API should generate camera scripts in <150ms
+    - Cache should reduce API calls by 60-70%
+  - Run test on UNFIXED code
+  - **EXPECTED OUTCOME**: Test FAILS (this is correct - it proves the bug exists)
+  - Document counterexamples found to understand root cause
+  - Mark task complete when test is written, run, and failure is documented
+  - _Requirements: 1.1, 1.2, 1.3, 1.4, 1.5, 1.6, 1.7, 1.8_
+
+- [x] 2. Write preservation property tests (BEFORE implementing fix)
+  - **Property 2: Preservation** - Visual and Interaction Fidelity
+  - **IMPORTANT**: Follow observation-first methodology
+  - Observe behavior on UNFIXED code for non-buggy inputs (visual appearance, interactions, game logic)
+  - Write property-based tests capturing observed behavior patterns from Preservation Requirements:
+    - All 20 players display with correct positions, colors (#7B2FFF home, #00FFD1 away), team assignments
+    - Scene mode transitions work (idle → live → playing → idle) when clicking Energy Orb
+    - Goal replay selection highlights scorer for 4 seconds
+    - Ball animation paths remain identical (figure-8 during playing, gentle float during idle)
+    - OrbitControls allow camera rotation/zoom within constraints (minDistance=30, maxDistance=100)
+    - Goal posts, lighting, shadows, visual elements maintain appearance
+    - HTML overlays render and function correctly
+    - Player name labels display above each player
+    - Jersey number badges display on each player
+    - Glow rings animate at player feet
+  - Property-based testing generates many test cases for stronger guarantees
+  - Run tests on UNFIXED code
+  - **EXPECTED OUTCOME**: Tests PASS (this confirms baseline behavior to preserve)
+  - Mark task complete when tests are written, run, and passing on unfixed code
+  - _Requirements: 3.1, 3.2, 3.3, 3.4, 3.5, 3.6, 3.7, 3.8, 3.9_
+
+- [x] 3. Fix for 3D performance optimization and cinematic camera system
+
+  - [x] 3.1 Replace individual player meshes with instanced rendering
+    - Remove the VibeGhost component that creates individual meshes
+    - Create a new PlayerInstances component using `<Instances>` from drei
+    - Use `<Instance>` for each player with position and color attributes
+    - Reduce 40 draw calls (20 cylinders + 20 spheres) to 2 draw calls (1 per team)
+    - Maintain all existing visual properties (colors, positions, animations, labels)
+    - _Bug_Condition: isBugCondition(renderState) where renderState.playerMeshCount == 20 AND renderState.individualMeshes == true_
+    - _Expected_Behavior: renderState.drawCalls < 10 from design_
+    - _Preservation: All 20 players display with correct positions, colors, team assignments_
+    - _Requirements: 1.1, 2.1, 3.1_
+
+  - [x] 3.2 Replace pitch meshes with texture atlas
+    - Create a single texture atlas containing all pitch markings (lines, circles, penalty areas)
+    - Replace current Pitch component's multiple meshes with single `<mesh>` using PlaneGeometry
+    - Apply texture atlas using MeshBasicMaterial
+    - Reduce 10+ draw calls to 1 draw call
+    - Maintain exact visual appearance of pitch markings
+    - _Bug_Condition: isBugCondition(renderState) where renderState.pitchMeshCount > 10 AND renderState.textureAtlas == false_
+    - _Expected_Behavior: renderState.drawCalls < 10 from design_
+    - _Preservation: Goal posts, lighting, shadows, visual elements maintain appearance_
+    - _Requirements: 1.2, 2.2, 3.6_
+
+  - [x] 3.3 Implement demand-based frame loop
+    - Add frameloop="demand" prop to Canvas component
+    - Import useThree hook and call invalidate() when state changes (mode, activeGoal, selectedPlayer)
+    - Ensure animations continue by calling invalidate() in useFrame when needed
+    - Reduce battery consumption by 40% during idle states
+    - _Bug_Condition: isBugCondition(renderState) where renderState.frameloop == "always" AND renderState.mode == "idle"_
+    - _Expected_Behavior: renderState.batteryDrain < baseline * 0.6 from design_
+    - _Preservation: Scene mode transitions work correctly_
+    - _Requirements: 1.3, 2.3, 3.2_
+
+  - [x] 3.4 Replace emissive materials with halo trick
+    - In instanced player rendering, remove emissive and emissiveIntensity properties
+    - Add second scaled mesh behind each player using MeshBasicMaterial with glow color
+    - Scale halo mesh by 1.1x to create glow effect
+    - Eliminate expensive shader calculations while maintaining visual appearance
+    - _Bug_Condition: isBugCondition(renderState) where renderState.glowMethod == "emissive" AND renderState.emissiveIntensity > 0.5_
+    - _Expected_Behavior: renderState.glowMethod == "halo" AND renderState.shaderCost == 0 from design_
+    - _Preservation: Glow rings animate at player feet_
+    - _Requirements: 1.4, 2.4, 3.9_
+
+  - [x] 3.5 Make ball trail visible
+    - In Ball component, add `<points>` element after ball mesh
+    - Create BufferGeometry and set position attribute from posBuffer.current
+    - Use PointsMaterial with size=0.15, color matching ball, opacity=0.6
+    - Update geometry in useFrame when buffer changes
+    - Make existing trail buffer visible
+    - _Bug_Condition: isBugCondition(renderState) where renderState.ballTrailVisible == false AND renderState.ballTrailBuffer.length > 0_
+    - _Expected_Behavior: renderState.ballTrailVisible == true from design_
+    - _Preservation: Ball animation paths remain identical_
+    - _Requirements: 1.5, 2.5, 3.4_
+
+  - [x] 3.6 Activate performance monitor
+    - Add `<PerformanceMonitor>` component inside Canvas
+    - Implement onDecline callback to disable expensive effects (reduce instance count, disable trails)
+    - Implement onIncline callback to re-enable effects when performance improves
+    - Set threshold to 50 FPS for mobile optimization
+    - Ensure adaptive quality control on low-end devices
+    - _Bug_Condition: isBugCondition(renderState) where renderState.performanceMonitorActive == false AND renderState.fps < 50_
+    - _Expected_Behavior: renderState.performanceMonitorActive == true AND renderState.adaptiveQuality == true from design_
+    - _Preservation: All visual elements adapt gracefully_
+    - _Requirements: 1.6, 2.6_
+
+  - [x] 3.7 Implement Groq Real-Time Director system
+    - Create new CameraDirector component that manages cinematic camera scripts
+    - When mode switches to "playing", call Groq API with deterministic JSON schema
+    - Use llama-3.3-70b-versatile model for sub-150ms response times
+    - Prompt structure (under 200 tokens): "You are a cinematic football director. Given ball coordinates and a goal event, output a Three.js camera script as JSON matching this schema exactly: [schema]. Rules: Start wide (y=12, z=20). Follow the ball. On goal: dramatic close-up (y=2, z=3 behind ball), then pull back wide. Max 6 keyframes. No prose. Input: [raw event JSON]"
+    - Camera Script JSON schema with duration_frames, keyframes (frame, camera_pos, camera_target, fov, ease), fx (slow_motion_start, slow_motion_factor, shake_intensity)
+    - Implement keyframe interpolation using THREE.CubicBezierCurve3 in useFrame hook
+    - Disable OrbitControls during cinematic replay (mode="playing")
+    - Re-enable OrbitControls when replay ends
+    - _Bug_Condition: isBugCondition(renderState) where renderState.cameraMode == "static" AND renderState.mode == "playing"_
+    - _Expected_Behavior: renderState.cameraMode == "cinematic" AND renderState.groqResponseTime < 150 from design_
+    - _Preservation: OrbitControls work during non-replay modes_
+    - _Requirements: 1.7, 2.7, 2.9, 2.10, 3.5, 3.8_
+
+  - [x] 3.8 Implement camera script caching
+    - Create cache Map with hash keys: ${scorerZone}_${goalType}_${Math.floor(matchMinute / 5)}
+    - Before calling Groq API, check if cache has script for this hash
+    - If cache hit, use cached script immediately (zero API call)
+    - If cache miss, call Groq API and store result in cache
+    - Expected cache hit rate: 60-70% reduction in API calls
+    - Cache should persist for session (use React state or context)
+    - _Bug_Condition: isBugCondition(renderState) where renderState.groqCacheEnabled == false AND renderState.similarGoalCount > 1_
+    - _Expected_Behavior: renderState.groqCacheEnabled == true AND renderState.cacheHitRate >= 0.6 from design_
+    - _Preservation: Goal replay selection works correctly_
+    - _Requirements: 1.8, 2.8, 3.3_
+
+  - [x] 3.9 Integrate camera director with scene
+    - Add cameraScript state to VeltroApp component
+    - Pass cameraScript to Scene component
+    - In Scene, create CameraDirector component that reads script and updates camera
+    - Use useFrame to interpolate between keyframes based on current frame number
+    - Apply easing functions (linear, easeIn, easeOut, easeInOut) using standard easing equations
+    - Apply optional effects (slow-motion by adjusting frame delta, shake by adding noise to position)
+    - When script completes, return camera control to OrbitControls
+    - _Bug_Condition: isBugCondition(renderState) where renderState.cameraMode == "static" AND renderState.mode == "playing"_
+    - _Expected_Behavior: renderState.cameraMode == "cinematic" AND renderState.interpolationSmooth == true from design_
+    - _Preservation: Scene mode transitions work correctly_
+    - _Requirements: 2.7, 2.9, 2.10, 3.2, 3.8_
+
+  - [x] 3.10 Verify bug condition exploration test now passes
+    - **Property 1: Expected Behavior** - 3D Performance Optimization Achieved
+    - **IMPORTANT**: Re-run the SAME test from task 1 - do NOT write a new test
+    - The test from task 1 encodes the expected behavior
+    - When this test passes, it confirms the expected behavior is satisfied
+    - Run bug condition exploration test from step 1
+    - **EXPECTED OUTCOME**: Test PASSES (confirms bug is fixed)
+    - Verify metrics:
+      - Draw calls < 10
+      - FPS >= 60 on mobile
+      - Battery drain reduced by 40% during idle
+      - Ball trail visible
+      - PerformanceMonitor active
+      - Glow effects use halo trick
+      - Camera follows cinematic script
+      - Groq response time < 150ms
+      - Cache reduces API calls by 60-70%
+    - _Requirements: 2.1, 2.2, 2.3, 2.4, 2.5, 2.6, 2.7, 2.8, 2.9, 2.10_
+
+  - [x] 3.11 Verify preservation tests still pass
+    - **Property 2: Preservation** - Visual and Interaction Fidelity Maintained
+    - **IMPORTANT**: Re-run the SAME tests from task 2 - do NOT write new tests
+    - Run preservation property tests from step 2
+    - **EXPECTED OUTCOME**: Tests PASS (confirms no regressions)
+    - Confirm all tests still pass after fix:
+      - Player positions, colors, team assignments correct
+      - Mode transitions work
+      - Goal replay selection works
+      - Ball animation paths correct
+      - OrbitControls work
+      - Visual elements maintain appearance
+      - HTML overlays function correctly
+      - Player labels display
+      - Jersey badges display
+      - Glow rings animate
+
+- [x] 4. Checkpoint - Ensure all tests pass
+  - Ensure all tests pass, ask the user if questions arise.

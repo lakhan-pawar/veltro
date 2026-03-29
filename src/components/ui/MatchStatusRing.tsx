@@ -2,12 +2,24 @@
 
 import React, { useMemo } from "react";
 import { motion, useSpring, useTransform } from "framer-motion";
-import { useSceneContext } from "../scene/useSceneContext";
+import { useSceneContext } from "@/components/scene";
 
 /**
  * MatchStatusRing: SVG ring around the central Energy Orb showing 
- * progress of the live World Cup match.
- * Color shifts dynamically from Teal (Start) → Amber → Coral (End).
+ * live World Cup match progress.
+ * 
+ * Features:
+ * - Progress visualization: minute / 90 as circular progress
+ * - Dynamic color shift: Teal (start) → Amber (mid-match) → Coral (end)
+ * - Smooth animation: Framer Motion useSpring for progress updates
+ * - Position labels: "KO" (kick-off), "HT" (half-time), "FT" (full-time)
+ * 
+ * Color thresholds:
+ * - 0-45 min: Teal (#00FFD1)
+ * - 45-90 min: Amber (#F59E0B)
+ * - 90+ min: Coral (#FF6B6B)
+ * 
+ * Visibility: Shows when sceneMode is "loading" (live match active).
  */
 export function MatchStatusRing() {
   const { sceneMode } = useSceneContext();
@@ -74,12 +86,15 @@ export function MatchStatusRing() {
               />
             </svg>
 
-            {/* Floating Labels */}
+            {/* Floating Labels: KO, HT, FT */}
             <div className="absolute top-0 w-full flex justify-center -translate-y-4">
               <span className="text-[9px] text-white/40 font-black">KO</span>
             </div>
-            <div className="absolute bottom-0 w-full flex justify-center translate-y-4">
+            <div className="absolute left-0 h-full flex items-center -translate-x-4">
               <span className="text-[9px] text-white/40 font-black">HT</span>
+            </div>
+            <div className="absolute bottom-0 w-full flex justify-center translate-y-4">
+              <span className="text-[9px] text-white/40 font-black">FT</span>
             </div>
           </motion.div>
         )}

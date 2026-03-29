@@ -4,8 +4,30 @@ import React, { useRef, useMemo, useState } from "react";
 import { useFrame } from "@react-three/fiber";
 import { useSpring, animated } from "@react-spring/three";
 import { Vector3, Float32BufferAttribute } from "three";
-import { useSceneContext } from "./useSceneContext";
-import type { SceneMode } from "@/lib/types/index";
+import { useSceneContext } from "@/components/scene";
+import type { SceneMode } from "@/lib/types/schema";
+
+/**
+ * EnergyOrb: Veltro's central 3D navigation element.
+ * 
+ * The Energy Orb is an interactive IcosahedronGeometry that serves as the primary
+ * navigation interface. Users tap it to cycle between app modes (idle, live, replaying, sharing).
+ * 
+ * Features:
+ * - State-driven appearance: color and behavior reflect current SceneMode
+ * - Pulse animation: slow pulse when idle, fast pulse during live matches
+ * - Position bob: slight vertical movement during live mode
+ * - Flash sequence: quick opacity flash when sharing
+ * - Hover response: scale up on pointer enter
+ * - Particle halo: 60 particles orbiting on torus path, speed varies by mode
+ * - Raycasting interaction: onClick cycles through modes
+ * 
+ * Color mapping:
+ * - idle: ghost-white (#f0f0ff) with slow pulse
+ * - loading/live: electric-violet (#7B2FFF) with fast pulse and bob
+ * - playing/replaying: neon-teal (#00FFD1), no pulse (camera moves instead)
+ * - sharing: coral (#FF6B6B) with quick flash sequence
+ */
 
 // Veltro Status Colors
 const ORB_COLORS: Record<SceneMode, string> = {
@@ -14,6 +36,10 @@ const ORB_COLORS: Record<SceneMode, string> = {
   playing: "#00FFD1",   // neon-teal
   paused: "#f0f0ff",
   sharing: "#FF6B6B",   // coral
+  aura: "#A855F7",      // amethyst
+  cinematic: "#7B2FFF",
+  replay: "#00FFD1",
+  spectator: "#f0f0ff",
 };
 
 /**
@@ -27,10 +53,19 @@ export function EnergyOrb() {
 
   // 1. Scale Pulse & Hover Animation
   const isPulsing = sceneMode === "idle" || sceneMode === "loading";
+  const isFlashing = sceneMode === "sharing";
+  
   const { scale } = useSpring({
     scale: hovered ? 1.2 : isPulsing ? 1.05 : 1.0,
     config: { tension: 180, friction: 12 },
     loop: isPulsing ? { reverse: true } : false,
+  });
+
+  // Quick flash sequence for sharing mode
+  const { opacity } = useSpring({
+    opacity: isFlashing ? 0.5 : 1.0,
+    config: { tension: 300, friction: 10 },
+    loop: isFlashing ? { reverse: true } : false,
   });
 
   // 2. Cycle Mode logic
@@ -55,8 +90,10 @@ export function EnergyOrb() {
     return pos;
   }, []);
 
+  const orbRef = useRef<any>(null);
+
   useFrame((state) => {
-    const t = state.clock.getElapsedTime();
+    const t = state.clock.elapsedTime;
     const speed = sceneMode === "loading" ? 2.5 : 0.8;
     
     // Rotate halo particles
@@ -65,9 +102,9 @@ export function EnergyOrb() {
       particlesRef.current.rotation.z = Math.sin(t * 0.5) * 0.1;
     }
 
-    // Bobbing animation for the orb
-    if (sceneMode === "loading") {
-      state.camera.position.y += Math.sin(t * 4) * 0.002;
+    // Bobbing animation for the orb when in live mode
+    if (orbRef.current && sceneMode === "loading") {
+      orbRef.current.position.y = Math.sin(t * 4) * 0.08;
     }
   });
 
@@ -95,16 +132,19 @@ export function EnergyOrb() {
 
       {/* The Central Icosahedron */}
       <animated.mesh
+        ref={orbRef}
         scale={scale as any}
         onClick={handleClick}
         onPointerEnter={() => setHovered(true)}
         onPointerLeave={() => setHovered(false)}
       >
         <icosahedronGeometry args={[1.4, 2]} />
-        <meshBasicMaterial 
+        <animated.meshBasicMaterial 
           color={ORB_COLORS[sceneMode]} 
           wireframe={sceneMode === "idle"} 
           toneMapped={false}
+          opacity={opacity as any}
+          transparent={isFlashing}
         />
       </animated.mesh>
     </group>

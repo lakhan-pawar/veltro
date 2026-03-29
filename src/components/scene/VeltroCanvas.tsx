@@ -3,10 +3,13 @@
 import React, { Suspense } from "react";
 import { Canvas } from "@react-three/fiber";
 import { AdaptiveDpr, PerformanceMonitor } from "@react-three/drei";
-import type { SceneState } from "@/lib/types/index";
+import type { SceneState } from "@/lib/types/schema";
+
+import { Pitch } from "./Pitch";
+import { EnergyOrb } from "./EnergyOrb";
 
 interface VeltroCanvasProps {
-  children: React.ReactNode;
+  children?: React.ReactNode;
   frameloop?: "always" | "demand";
   onPerformanceDecline?: () => void;
   onPerformanceIncline?: () => void;
@@ -22,6 +25,9 @@ export function VeltroCanvas({
   onPerformanceDecline,
   onPerformanceIncline
 }: VeltroCanvasProps) {
+  // Prevent Three.js initialization during SSR/Static Generation
+  if (typeof window === "undefined") return <div className="w-full h-full bg-slate-950" />;
+
   return (
     <div className="w-full h-full bg-slate-950 relative overflow-hidden">
       <Canvas
@@ -42,12 +48,17 @@ export function VeltroCanvas({
           depth: true,
         }}
       >
-        <Suspense fallback={null}>
+        <Suspense fallback={<LoadingOverlay />}>
           <AdaptiveDpr pixelated />
           <PerformanceMonitor 
             onDecline={onPerformanceDecline} 
             onIncline={onPerformanceIncline} 
           />
+          
+          {/* Baked lighting only - no dynamic lights for performance */}
+          <Pitch />
+          <EnergyOrb />
+          
           {children}
         </Suspense>
       </Canvas>

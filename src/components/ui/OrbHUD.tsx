@@ -2,12 +2,22 @@
 
 import React from "react";
 import { motion, AnimatePresence } from "framer-motion";
-import { useSceneContext } from "../scene/useSceneContext";
+import { useSceneContext } from "@/components/scene";
 import { Trophy } from "lucide-react";
 
 /**
- * 2D UI Overlay for the Energy Orb. 
- * Displays context-aware labels and match status with fluid motion paths.
+ * OrbHUD: HTML overlay positioned on top of the 3D canvas.
+ * 
+ * Displays context-aware labels and match information around the Energy Orb.
+ * All text uses Framer Motion layoutAnimation for smooth label transitions.
+ * 
+ * Layout structure:
+ * - Above orb: Live match name + score (when in "live" mode)
+ * - Center/below orb: Current mode label with blur transition
+ * - Bottom: "Tap to replay" hint with pulsing opacity when goal available
+ * 
+ * Positioning: Absolutely positioned, centered, transparent pointer-events
+ * to allow interaction with the 3D scene beneath.
  */
 export function OrbHUD() {
   const { sceneMode, goalEvent } = useSceneContext();
@@ -17,6 +27,7 @@ export function OrbHUD() {
     loading: "LIVE MATCH",
     playing: "ACTION REPLAY",
     sharing: "EXPORTING GIF",
+    aura: "VIBE SKIN",
   };
 
   return (

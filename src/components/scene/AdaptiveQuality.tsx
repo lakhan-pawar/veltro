@@ -16,7 +16,10 @@ const QualityContext = createContext<AdaptiveQualityContext | null>(null);
 
 /**
  * Custom performance-aware monitoring and context distribution system for Veltro.
- * Dynamically adjusts pixel density and expensive visual features based on live framerate.
+ * Wraps <PerformanceMonitor onDecline={...} onIncline={...}>
+ * - On decline: reduce dpr to 0.75, disable trail, reduce trail buffer to 12
+ * - On incline: restore dpr to 1.5, re-enable trail
+ * - Exposes qualityLevel: "low" | "medium" | "high" via context
  */
 export function AdaptiveQuality({ children }: { children: React.ReactNode }) {
   const [qualityLevel, setQualityLevel] = useState<QualityLevel>("medium");
@@ -36,7 +39,7 @@ export function AdaptiveQuality({ children }: { children: React.ReactNode }) {
   }, [qualityLevel]);
 
   /**
-   * Performance Decline: Drop quality level on continuous frame drops.
+   * On decline: reduce dpr to 0.75, disable trail, reduce trail buffer to 12
    */
   const handleDecline = () => {
     setQualityLevel((current) => {
@@ -47,7 +50,7 @@ export function AdaptiveQuality({ children }: { children: React.ReactNode }) {
   };
 
   /**
-   * Performance Incline: Recover quality level if hardware resources are available.
+   * On incline: restore dpr to 1.5, re-enable trail
    */
   const handleIncline = () => {
     setQualityLevel((current) => {

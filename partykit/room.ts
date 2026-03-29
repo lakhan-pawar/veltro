@@ -12,6 +12,13 @@ interface RoomState {
   users: Map<string, RoomUser>;
   playbackFrame: number;
   isPlaying: boolean;
+  reactions: Array<{
+    id: string;
+    emoji: string;
+    position3d: [number, number, number];
+    userId: string;
+    timestamp: number;
+  }>;
 }
 
 /**
@@ -23,7 +30,8 @@ export default class VeltroRoom implements PartyServer {
     hostId: null,
     users: new Map(),
     playbackFrame: 0,
-    isPlaying: false
+    isPlaying: false,
+    reactions: []
   };
 
   constructor(public party: Party) {}
@@ -64,6 +72,20 @@ export default class VeltroRoom implements PartyServer {
 
     switch (data.type) {
       case "reaction":
+        // Store reaction (max 100, ring buffer)
+        const reaction = {
+          id: `${sender.id}-${Date.now()}`,
+          emoji: data.emoji,
+          position3d: data.position3d,
+          userId: sender.id,
+          timestamp: Date.now()
+        };
+        
+        this.state.reactions.push(reaction);
+        if (this.state.reactions.length > 100) {
+          this.state.reactions.shift(); // Remove oldest
+        }
+        
         // Broadcast reaction to all other users
         this.party.broadcast(message, [sender.id]);
         break;

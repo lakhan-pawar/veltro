@@ -4,8 +4,8 @@ import React, { useRef, useMemo } from "react";
 import { useFrame } from "@react-three/fiber";
 import { useSpring, animated } from "@react-spring/three";
 import { Vector3, Color } from "three";
-import { useSceneContext } from "./useSceneContext";
-import type { ProphecyResult } from "@/lib/types/index";
+import { useSceneContext } from "@/components/scene";
+import type { ProphecyResult } from "@/lib/types/schema";
 
 interface ProphecyOrbProps {
   prophecy: ProphecyResult;
@@ -54,7 +54,7 @@ export function ProphecyOrb({ prophecy }: ProphecyOrbProps) {
   }, [prophecy]);
 
   useFrame((state) => {
-    const t = state.clock.getElapsedTime();
+    const t = state.clock.elapsedTime;
     if (orbRef.current) {
       orbRef.current.rotation.y = t * 0.8;
     }
@@ -81,7 +81,7 @@ function HaloSegment({ positions, color, label, opacity = 0.6 }: { positions: Fl
   
   useFrame((state) => {
     if (ref.current) {
-       ref.current.rotation.y = state.clock.getElapsedTime() * 0.5;
+       ref.current.rotation.y = state.clock.elapsedTime * 0.5;
     }
   });
 

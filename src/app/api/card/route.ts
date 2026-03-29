@@ -20,7 +20,7 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: "Missing required data" }, { status: 400 });
     }
 
-    const cacheKey = formatKey("cards", `${goalEvent.eventId}:${orientation}`);
+    const cacheKey = formatKey("cards", `${goalEvent.id}:${orientation}`);
     const cachedUrl = await redis.get<string>(cacheKey);
     if (cachedUrl) return NextResponse.json({ url: cachedUrl, cached: true });
 
@@ -42,11 +42,11 @@ export async function POST(req: NextRequest) {
     ctx.fillStyle = "#ffffff";
     ctx.font = "italic 900 80px sans-serif";
     ctx.textAlign = "center";
-    ctx.fillText(goalEvent.scorer.name.toUpperCase(), width / 2, height * 0.55);
+    ctx.fillText(goalEvent.playerName.toUpperCase(), width / 2, height * 0.55);
 
     // 2. Upload to Vercel Blob
     const buffer = canvas.toBuffer("image/png");
-    const blob = await put(`cards/${goalEvent.eventId}_${orientation}.png`, buffer, {
+    const blob = await put(`cards/${goalEvent.id}_${orientation}.png`, buffer, {
       access: "public",
       contentType: "image/png"
     });

@@ -15,8 +15,14 @@ interface ReplayLoopResult {
 
 /**
  * High-precision replay loop hook for Veltro.
- * Manages frame accumulation and decouples visual framerate from logic steps.
- * Switches 3D Canvas frameloop mode (Demand vs Always) for power efficiency.
+ * 
+ * FEATURES:
+ * - Manages frame counter, playing state, and frameloop switching
+ * - Exports: currentFrame, totalFrames, isPlaying, play(), pause(), reset()
+ * - On play(): sets canvas frameloop to "always" for fluid animation
+ * - On complete/pause: sets canvas frameloop to "demand" for power efficiency
+ * - Uses useFrame with delta accumulation to maintain consistent 30fps playback
+ * - Decouples visual framerate from logic steps for device-independent playback
  */
 export function useReplayLoop(): ReplayLoopResult {
   const [isPlaying, setIsPlaying] = useState(false);
@@ -24,7 +30,7 @@ export function useReplayLoop(): ReplayLoopResult {
   const [totalFrames, setTotalFrames] = useState(1);
   const { setFrameloop } = useThree();
 
-  // Accumulate delta for consistent playback speed
+  // Delta accumulation for consistent 30fps playback speed regardless of device
   const accumulatedTime = useRef(0);
   const FPS_TARGET = 30;
   const FRAME_STEP = 1 / FPS_TARGET;
@@ -34,7 +40,7 @@ export function useReplayLoop(): ReplayLoopResult {
    */
   const play = useCallback(() => {
     setIsPlaying(true);
-    setFrameloop("always");
+    setFrameloop("always"); // Switch to continuous rendering
   }, [setFrameloop]);
 
   /**
@@ -42,7 +48,7 @@ export function useReplayLoop(): ReplayLoopResult {
    */
   const pause = useCallback(() => {
     setIsPlaying(false);
-    setFrameloop("demand");
+    setFrameloop("demand"); // Switch to on-demand rendering
   }, [setFrameloop]);
 
   const reset = useCallback(() => {
@@ -57,14 +63,15 @@ export function useReplayLoop(): ReplayLoopResult {
   useFrame((_, delta) => {
     if (!isPlaying) return;
 
+    // Accumulate delta time
     accumulatedTime.current += delta;
     
-    // Step forward when enough delta time has passed
+    // Step forward when enough delta time has passed (maintains 30fps)
     while (accumulatedTime.current >= FRAME_STEP) {
       setCurrentFrame((prev) => {
         const next = prev + 1;
         if (next >= totalFrames) {
-          pause(); // Auto-stop at duration end
+          pause(); // Auto-stop at duration end, returns to "demand" frameloop
           return prev;
         }
         return next;

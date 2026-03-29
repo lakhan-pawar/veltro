@@ -3,33 +3,48 @@
 import React, { useState, useEffect, useRef } from "react";
 import { Html } from "@react-three/drei";
 import { useSpring, animated } from "@react-spring/three";
-import { useSceneContext } from "./useSceneContext";
-import type { ReactionEvent } from "@/lib/types/index";
+import { useSceneContext } from "@/components/scene";
+import type { ReactionEvent } from "@/lib/types/schema";
 
 /**
  * ReactionParticles: Renders floating 3D emoji reactions from multiplayer users.
  * Uses a ring-buffer to manage up to 20 simultaneous reactions.
+ * 
+ * Predefined emoji set (8 emojis):
+ * 🔥 Fire, ⚡ Lightning, 💯 100, 👏 Clap, 😱 Shocked, 🎯 Target, 💪 Flex, 🚀 Rocket
  */
+export const REACTION_EMOJIS = ["🔥", "⚡", "💯", "👏", "😱", "🎯", "💪", "🚀"] as const;
+
 export function ReactionParticles() {
   const { multiplayerClient } = useSceneContext();
   const [reactions, setReactions] = useState<ReactionEvent[]>([]);
 
   useEffect(() => {
-    if (!multiplayerClient.current) return;
+    const client = multiplayerClient.current;
+    if (!client) return;
 
     const handleReaction = (data: ReactionEvent) => {
       setReactions(prev => {
         const next = [...prev, data];
-        if (next.length > 20) return next.slice(1); // Ring buffer behavior
+        if (next.length > 20) return next.slice(1); // Ring buffer: remove oldest
         return next;
       });
+
+      // Auto-remove after 2.5 seconds
+      setTimeout(() => {
+        setReactions(prev => prev.filter(r => r.id !== data.id));
+      }, 2500);
     };
 
-    multiplayerClient.current.on("reaction", handleReaction);
+    client.on("reaction", handleReaction);
+    
     return () => {
-       // Cleanup listener logic here if supported by client
+      // Cleanup listener if off method exists
+      if (typeof (client as any).off === 'function') {
+        (client as any).off("reaction", handleReaction);
+      }
     };
-  }, [multiplayerClient.current]);
+  }, [multiplayerClient]);
 
   return (
     <group name="EmojiReactions">

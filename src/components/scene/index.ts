@@ -11,7 +11,7 @@ export * from "./Pitch";
 export * from "./PlayerInstances";
 export * from "./Ball";
 export * from "./AdaptiveQuality";
-export * from "./useSceneContext";
+export * from "@/components/providers/SceneProvider";
 export * from "./useReplayLoop";
 export * from "./CameraDirector";
 export * from "./EnergyOrb";

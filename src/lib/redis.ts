@@ -1,12 +1,32 @@
 import { Redis } from "@upstash/redis";
 import { Ratelimit } from "@upstash/ratelimit";
 
-/**
- * Singleton instance of the Upstash Redis client.
- */
-export const redis = new Redis({
-  url: process.env.UPSTASH_REDIS_REST_URL!,
-  token: process.env.UPSTASH_REDIS_REST_TOKEN!,
+// Lazy-init Redis only when needed (and on server)
+let redisInstance: Redis | null = null;
+export const getRedis = () => {
+  if (redisInstance) return redisInstance;
+  
+  const url = process.env.UPSTASH_REDIS_REST_URL;
+  const token = process.env.UPSTASH_REDIS_REST_TOKEN;
+  
+  if (!url || !token) {
+    if (typeof window === "undefined") {
+      console.warn("[Veltro Redis] Credentials missing. Redis operations will fail.");
+    }
+    return null;
+  }
+  
+  redisInstance = new Redis({ url, token });
+  return redisInstance;
+};
+
+// Exporting singleton for back-compat if possible, but alerting it's a proxy
+export const redis = new Proxy({} as Redis, {
+  get: (target, prop) => {
+    const instance = getRedis();
+    if (!instance) throw new Error("Redis client not initialized. Check ENV vars.");
+    return (instance as unknown as Record<string, unknown>)[prop as string];
+  }
 });
 
 /**
@@ -26,8 +46,9 @@ export const ratelimit = new Ratelimit({
  */
 export async function get<T>(key: string): Promise<T | null> {
   try {
-    const data = await redis.get<T>(key);
-    return data as T | null;
+    const r = getRedis();
+    if (!r) return null;
+    return await r.get<T>(key);
   } catch (error) {
     console.error(`[Redis GET FAIL] Key: ${key}`, error);
     return null;
@@ -40,9 +61,10 @@ export async function get<T>(key: string): Promise<T | null> {
  */
 export async function set<T>(key: string, value: T, ex?: number): Promise<string | null> {
   try {
+    const r = getRedis();
+    if (!r) return null;
     const options = ex ? { ex } : {};
-    const res = await redis.set(key, value, options);
-    return res as string | null;
+    return await r.set(key, value, options) as string | null;
   } catch (error) {
     console.error(`[Redis SET FAIL] Key: ${key}`, error);
     return null;
@@ -54,7 +76,9 @@ export async function set<T>(key: string, value: T, ex?: number): Promise<string
  */
 export async function del(key: string): Promise<number | null> {
   try {
-    return await redis.del(key);
+    const r = getRedis();
+    if (!r) return null;
+    return await r.del(key);
   } catch (error) {
     console.error(`[Redis DEL FAIL] Key: ${key}`, error);
     return null;
@@ -66,7 +90,9 @@ export async function del(key: string): Promise<number | null> {
  */
 export async function exists(key: string): Promise<number | null> {
   try {
-    return await redis.exists(key);
+    const r = getRedis();
+    if (!r) return null;
+    return await r.exists(key);
   } catch (error) {
     console.error(`[Redis EXISTS FAIL] Key: ${key}`, error);
     return null;

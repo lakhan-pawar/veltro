@@ -1,132 +1,180 @@
 "use client";
 
 import React, { useState, useEffect } from "react";
-import { motion, AnimatePresence } from "framer-motion";
-import { useSceneContext } from "../scene/useSceneContext";
-import { 
-  Users, 
-  Share2, 
-  SmilePlus, 
-  Check, 
-  Copy, 
-  Globe, 
-  Zap, 
-  Play, 
-  Pause,
-  Crown
-} from "lucide-react";
-
-const REACTION_EMOJIS = ["⚽", "🔥", "😲", "👏", "🧤", "🐐", "😤", "🙌"];
+import { useSceneContext } from "@/components/scene";
+import { Users, Copy, Check } from "lucide-react";
+import { REACTION_EMOJIS } from "@/components/scene/ReactionParticles";
+import type { RoomUser } from "@/lib/types/schema";
 
 /**
- * RoomPanel: Multiplayer room dashboard for Veltro Rivalry Rooms.
- * Manages user presence, room invites, and emoji interactions.
+ * RoomPanel: Multiplayer lobby with avatar stack, invite, sync status, and reaction bar.
  */
 export function RoomPanel() {
-  const { sceneMode, multiplayerClient, roster, isHost, ballPosition } = useSceneContext();
+  const [isOpen, setIsOpen] = useState(false);
+  const [roomCode, setRoomCode] = useState("");
+  const [roomId, setRoomId] = useState("");
+  const [users, setUsers] = useState<RoomUser[]>([]);
   const [copied, setCopied] = useState(false);
-  const [active, setActive] = useState(false);
+  const [mounted, setMounted] = useState(false);
+  const { multiplayerClient, goalEvent } = useSceneContext();
 
-  // Sync effect for roster updates
   useEffect(() => {
-    if (!multiplayerClient.current) return;
-    
-    multiplayerClient.current.on("rosterUpdate", (data: any) => {
-      // Note: In real app, we'd update context state directly
-      // setRoster(data.users);
-      // setIsHost(data.hostId === myUserId);
-    });
-  }, [multiplayerClient.current]);
+    setMounted(true);
+  }, []);
 
-  const handleShare = () => {
-    navigator.clipboard.writeText(`https://veltro.app/room/ROOMID`); // Mock
+  useEffect(() => {
+    const client = multiplayerClient.current;
+    if (!client) return;
+
+    client.on("rosterUpdate", (data: any) => {
+      setUsers(data.users || []);
+    });
+  }, [multiplayerClient]);
+
+  if (!mounted) return null;
+
+  const createRoom = async () => {
+    try {
+      const res = await fetch("/api/rooms", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ userId: "user-" + Math.random().toString(36).slice(2) }),
+      });
+      const data = await res.json();
+      setRoomCode(data.roomCode);
+      setRoomId(data.roomId);
+      
+      // Connect to PartyKit room
+      await multiplayerClient.current?.connect(data.roomId, data.userId);
+    } catch (err) {
+      console.error("Failed to create room", err);
+    }
+  };
+
+  const copyInviteLink = () => {
+    const url = `${window.location.origin}?room=${roomCode}`;
+    navigator.clipboard.writeText(url);
     setCopied(true);
     setTimeout(() => setCopied(false), 2000);
   };
 
-  const handleReact = (emoji: string) => {
-    if (multiplayerClient.current) {
-      multiplayerClient.current.sendReaction(emoji, ballPosition.current);
-    }
+  const sendReaction = (emoji: string) => {
+    if (!multiplayerClient.current || !goalEvent) return;
+    
+    // Send reaction at ball position (or center if no ball)
+    const position = goalEvent.ballPath[0] || [0, 1, 0];
+    multiplayerClient.current.sendReaction(emoji, {
+      x: position[0],
+      y: position[1],
+      z: position[2],
+      toArray: () => position
+    } as any);
   };
 
-  if (sceneMode !== "playing" && sceneMode !== "idle") return null;
-
   return (
-    <div className="fixed top-8 left-8 z-[60] flex flex-col items-start gap-4">
-      {/* 1. Room Identity & Roster */}
-      <motion.div 
-        layout
-        className="flex items-center gap-4 bg-black/40 backdrop-blur-xl rounded-full border border-white/10 p-2 pl-6 shadow-2xl"
+    <div className="fixed bottom-32 right-6 z-50">
+      <button
+        onClick={() => setIsOpen(!isOpen)}
+        className="w-14 h-14 bg-black/80 backdrop-blur-lg border-2 border-white/20 rounded-full flex items-center justify-center hover:bg-white/10 transition-all shadow-xl relative"
       >
-        <div className="flex flex-col">
-          <div className="flex items-center gap-2">
-            <span className="text-[10px] font-black text-white/40 tracking-widest uppercase italic leading-none">RIVALRY RM</span>
-            <div className="w-1.5 h-1.5 rounded-full bg-neon-teal animate-pulse" />
-          </div>
-          <h4 className="text-xs font-black text-white tracking-widest leading-tight uppercase">V L T R - X</h4>
-        </div>
+        <Users className="w-6 h-6 text-white" />
+        {users.length > 0 && (
+          <span className="absolute -top-1 -right-1 w-5 h-5 bg-purple-500 rounded-full text-white text-xs flex items-center justify-center font-bold">
+            {users.length}
+          </span>
+        )}
+      </button>
 
-        {/* Avatar Stack */}
-        <div className="flex -space-x-2 mr-2">
-           {roster.length > 0 ? roster.map((u, i) => (
-             <motion.div 
-               key={u.id}
-               initial={{ scale: 0 }}
-               animate={{ scale: 1 }}
-               className="w-8 h-8 rounded-full border-2 border-black flex items-center justify-center text-[10px] font-black"
-               style={{ backgroundColor: u.color, color: "#fff" }}
-             >
-                {u.name[0]}
-             </motion.div>
-           )) : (
-             <div className="w-8 h-8 rounded-full bg-white/10 flex items-center justify-center">
-               <Users className="w-4 h-4 text-white/40" />
-             </div>
-           )}
-        </div>
+      {isOpen && (
+        <div className="absolute bottom-16 right-0 w-80 bg-black/90 backdrop-blur-2xl border-2 border-white/20 rounded-2xl p-6 shadow-2xl">
+          <h3 className="text-white font-bold text-lg mb-4">Rivalry Room</h3>
+          
+          {roomCode ? (
+            <div className="space-y-4">
+              {/* Room Code Display */}
+              <div className="bg-purple-600/20 border-2 border-purple-500/50 p-4 rounded-xl text-center">
+                <p className="text-white/60 text-xs uppercase mb-1">Room Code</p>
+                <p className="text-3xl font-black text-purple-400 tracking-widest">{roomCode}</p>
+              </div>
 
-        <button 
-          onClick={handleShare}
-          className="flex items-center justify-center w-10 h-10 rounded-full bg-white text-black hover:scale-110 transition-transform"
-        >
-          {copied ? <Check className="w-4 h-4" /> : <Share2 className="w-4 h-4" />}
-        </button>
-      </motion.div>
+              {/* Avatar Stack */}
+              <div className="space-y-2">
+                <p className="text-white/60 text-xs uppercase">Users in Room ({users.length})</p>
+                <div className="flex flex-wrap gap-2">
+                  {users.map((user) => (
+                    <div
+                      key={user.id}
+                      className="flex items-center gap-2 bg-white/5 px-3 py-2 rounded-lg border border-white/10"
+                    >
+                      <div
+                        className="w-6 h-6 rounded-full"
+                        style={{ backgroundColor: user.aura || "#7B2FFF" }}
+                      />
+                      <span className="text-white text-sm">{user.name}</span>
+                      {user.isLoaded !== undefined && (
+                        user.isLoaded ? (
+                          <span className="text-green-400 text-xs">✓</span>
+                        ) : (
+                          <span className="text-yellow-400 text-xs">⏳</span>
+                        )
+                      )}
+                    </div>
+                  ))}
+                </div>
+              </div>
 
-      {/* 2. Reaction Bar (Visible when active) */}
-      <div className="flex flex-col items-start gap-2">
-        <AnimatePresence>
-          {active && (
-            <motion.div
-              initial={{ opacity: 0, x: -20 }}
-              animate={{ opacity: 1, x: 0 }}
-              exit={{ opacity: 0, x: -20 }}
-              className="flex items-center gap-2 bg-black/40 backdrop-blur-xl p-3 rounded-2xl border border-white/10 shadow-lg"
-            >
-              {REACTION_EMOJIS.map((emoji) => (
-                <motion.button
-                  key={emoji}
-                  whileHover={{ scale: 1.2, y: -5 }}
-                  whileTap={{ scale: 0.9 }}
-                  onClick={() => handleReact(emoji)}
-                  className="w-10 h-10 flex items-center justify-center text-2xl hover:bg-white/5 rounded-xl transition-colors"
-                >
-                  {emoji}
-                </motion.button>
-              ))}
-            </motion.div>
+              {/* Invite Button */}
+              <button
+                onClick={copyInviteLink}
+                className="w-full bg-white/10 hover:bg-white/20 border border-white/20 text-white py-3 rounded-xl font-bold text-sm transition-all flex items-center justify-center gap-2"
+              >
+                {copied ? (
+                  <>
+                    <Check className="w-4 h-4" />
+                    Copied!
+                  </>
+                ) : (
+                  <>
+                    <Copy className="w-4 h-4" />
+                    Copy Invite Link
+                  </>
+                )}
+              </button>
+
+              {/* Reaction Bar */}
+              <div className="space-y-2">
+                <p className="text-white/60 text-xs uppercase">Quick Reactions</p>
+                <div className="grid grid-cols-4 gap-2">
+                  {REACTION_EMOJIS.map((emoji) => (
+                    <button
+                      key={emoji}
+                      onClick={() => sendReaction(emoji)}
+                      className="w-full aspect-square bg-white/5 hover:bg-white/10 border border-white/10 hover:border-white/30 rounded-xl text-2xl transition-all active:scale-95"
+                    >
+                      {emoji}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            </div>
+          ) : (
+            <div className="space-y-3">
+              <input
+                type="text"
+                placeholder="Enter Room Code..."
+                className="w-full bg-white/5 border-2 border-white/10 rounded-xl px-4 py-3 text-white placeholder:text-white/30 focus:outline-none focus:border-purple-500 transition-colors uppercase text-center tracking-widest font-bold"
+                maxLength={6}
+              />
+              <button
+                onClick={createRoom}
+                className="w-full bg-purple-600 hover:bg-purple-500 text-white py-3 rounded-xl font-bold text-sm transition-all active:scale-95"
+              >
+                Create New Room
+              </button>
+            </div>
           )}
-        </AnimatePresence>
-        
-        <button 
-          onClick={() => setActive(!active)}
-          className={`flex items-center gap-3 px-6 py-3 rounded-full border transition-all ${active ? 'bg-white text-black border-white' : 'bg-black/40 text-white/60 border-white/5 hover:border-white/20'}`}
-        >
-           <SmilePlus className="w-4 h-4" />
-           <span className="text-[10px] font-black uppercase tracking-[0.2em]">{active ? "CLOSE" : "REACT"}</span>
-        </button>
-      </div>
+        </div>
+      )}
     </div>
   );
 }

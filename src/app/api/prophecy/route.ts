@@ -26,7 +26,7 @@ export async function GET(req: NextRequest) {
     };
 
     // 2. Resolve Prophecy (AI analysis)
-    const prophecy = await generateProphecy(matchMeta as any);
+    const prophecy = await generateProphecy(matchMeta);
 
     // 3. Optional: Check Seer Pass status for premium insights
     const userId = "anonymous-user"; // Mock

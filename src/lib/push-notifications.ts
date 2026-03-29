@@ -16,7 +16,7 @@ export async function subscribeToPush(matchId: string): Promise<void> {
   }
 
   // 2. Subscribe via Push Manager (VAPID)
-  const publicKey = process.env.NEXT_PUBLIC_VAPID_KEY;
+  const publicKey = getVapidPublicKey();
   if (!publicKey) throw new Error("VAPID public key missing.");
 
   const subscription = await registration.pushManager.subscribe({
@@ -41,6 +41,14 @@ export async function unsubscribeFromMatch(matchId: string): Promise<void> {
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ matchId })
   });
+}
+
+/**
+ * Get VAPID public key from environment (client-side safe).
+ */
+function getVapidPublicKey(): string | undefined {
+  if (typeof window === "undefined") return undefined;
+  return (window as Window & { __NEXT_DATA__?: { props?: { pageProps?: { vapidKey?: string } } } }).__NEXT_DATA__?.props?.pageProps?.vapidKey;
 }
 
 /**

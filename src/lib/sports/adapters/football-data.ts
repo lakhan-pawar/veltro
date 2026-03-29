@@ -1,96 +1,124 @@
-import type { NormalizedGoalEvent, MatchMeta } from "../../types";
-
-const FOOTBALL_DATA_BASE = "https://api.football-data.org/v4";
+import type { NormalizedGoalEvent } from "../../types/schema";
 
 /**
- * Football-Data.org Adapter: Fetches World Cup match data via the v4 API.
- * Requires an X-Auth-Token header. Max 10 requests per minute.
+ * Football-Data.org API Adapter
+ * 
+ * Secondary adapter with 10 requests per minute rate limit.
+ * 
+ * Endpoints:
+ * - Live Matches: api.football-data.org/v4/matches?status=LIVE
+ * - Match Events: api.football-data.org/v4/matches/{id}
+ * 
+ * Features:
+ * - Requires X-Auth-Token header
+ * - Rate limit: 10 requests per minute (enforced by API Shield)
+ * - Comprehensive match and goal data
+ * - Never throws errors (returns null on failure)
+ * 
+ * Authentication: Set FOOTBALL_DATA_API_KEY environment variable
+ */
+
+const FOOTBALL_DATA_API_URL = "https://api.football-data.org/v4";
+
+interface FootballDataGoal {
+  id: string;
+  minute: number;
+  scorer: { id: number; name: string };
+  team: { id: number; name: string };
+}
+
+interface FootballDataResponse {
+  id: number;
+  goals: FootballDataGoal[];
+  utcDate: string;
+  competition: { name: string };
+  season: { startDate: string };
+  homeTeam: { name: string };
+  awayTeam: { name: string };
+  score: { fullTime: { home: number; away: number } };
+}
+
+/**
+ * Adapter for football-data.org API.
+ * Requires X-Auth-Token header.
+ * Rate limit: max 10 requests per minute.
  */
 export const FootballDataAdapter = {
   /**
-   * Fetches all live matches for the competition.
+   * Fetches all live matches with status=LIVE.
    */
-  async fetchLiveMatches(): Promise<any> {
+  async fetchLiveMatches(): Promise<{ matches: FootballDataResponse[] } | null> {
+    const token = process.env.FOOTBALL_DATA_API_KEY;
+    if (!token) return null;
+
     try {
-      const res = await fetch(`${FOOTBALL_DATA_BASE}/matches?status=LIVE`, {
-        headers: { "X-Auth-Token": process.env.FOOTBALL_DATA_API_KEY! },
+      const res = await fetch(`${FOOTBALL_DATA_API_URL}/matches?status=LIVE`, {
+        headers: { "X-Auth-Token": token },
       });
+
       if (!res.ok) return null;
       return await res.json();
-    } catch (error) {
-       console.error("[FootballData Adapter FAIL] Live matches fetch", error);
-       return null;
+    } catch (err) {
+      console.error("[FootballData FAIL] Live matches fetch", err);
+      return null;
     }
   },
 
   /**
    * Fetches the detailed event feed for a specific match.
    */
-  async fetchMatchEvents(matchId: string): Promise<any> {
+  async fetchMatchEvents(matchId: string): Promise<FootballDataResponse | null> {
+    const token = process.env.FOOTBALL_DATA_API_KEY;
+    if (!token) return null;
+
     try {
-      const res = await fetch(`${FOOTBALL_DATA_BASE}/matches/${matchId}`, {
-         headers: { "X-Auth-Token": process.env.FOOTBALL_DATA_API_KEY! },
+      const res = await fetch(`${FOOTBALL_DATA_API_URL}/matches/${matchId}`, {
+        headers: { "X-Auth-Token": token },
       });
+
       if (!res.ok) return null;
       return await res.json();
-    } catch (error) {
-       console.error(`[FootballData Adapter FAIL] Match events for ${matchId}`, error);
-       return null;
+    } catch (err) {
+      console.error("[FootballData FAIL] Fetch", err);
+      return null;
     }
   },
 
   /**
-   * Transforms Football-Data.org raw JSON into NormalizedGoalEvent[] format.
+   * Transforms FootballData.org raw JSON into NormalizedGoalEvent[] format.
    */
-  normalize(raw: any): NormalizedGoalEvent[] {
-    if (!raw || (!raw.matches && !raw.match)) return [];
-    
-    const goalEvents: NormalizedGoalEvent[] = [];
-    const matches = raw.matches || [raw.match]; // Handle list of matches or single match
+  normalize(data: FootballDataResponse): NormalizedGoalEvent[] {
+    if (!data?.goals) return [];
 
-    for (const match of matches) {
-      if (!match.score?.fullTime || (!match.id && !raw.id)) continue;
-
-      const metadata: MatchMeta = {
-        id: match.id || raw.id,
-        homeTeam: match.homeTeam?.name || 'Home',
-        awayTeam: match.awayTeam?.name || 'Away',
-        homeScore: match.score?.fullTime?.home || 0,
-        awayScore: match.score?.fullTime?.away || 0,
-        minute: match.minute || 0,
-        competition: match.competition?.name || 'FIFA World Cup',
-        season: '2026'
-      };
-
-      // Since the basic Football-Data v4 API doesn't always provide individual goal details in 
-      // the base 'matches' list, we might only get scores. If full details are available (e.g., from 'match' summary)
-      const goals = match.goals || [];
-      for (const goal of goals) {
-        goalEvents.push({
-          eventId: `fd_${metadata.id}_${goal.minute}`,
-          match: metadata,
-          scorer: {
-            id: goal.scorer?.id || 'unknown',
-            name: goal.scorer?.name || 'Unknown Player',
-            teamId: goal.team?.id || 'unknown',
-            teamName: goal.team?.name || 'unknown',
-            number: 0,
-            position: 'FW'
-          },
-          assist: goal.assist ? {
-             id: goal.assist.id,
-             name: goal.assist.name,
-             teamId: goal.team?.id || 'unknown',
-             teamName: goal.team?.name || 'unknown',
-             number: 0,
-             position: 'MF'
-          } : undefined,
-          timestamp: new Date().toISOString(),
-          ballPath: []
-        });
+    return data.goals.map((g) => ({
+      id: `fd-${g.id}`,
+      matchId: data.id.toString(),
+      minute: g.minute,
+      playerId: g.scorer.id.toString(),
+      playerName: g.scorer.name,
+      team: g.team.name,
+      timestamp: data.utcDate,
+      competition: data.competition.name,
+      eventType: "GOAL",
+      ballPath: [], 
+      match: {
+        id: data.id.toString(),
+        homeTeam: data.homeTeam.name,
+        awayTeam: data.awayTeam.name,
+        homeScore: data.score.fullTime.home,
+        awayScore: data.score.fullTime.away,
+        minute: g.minute,
+        competition: data.competition.name,
+        season: data.season.startDate.split("-")[0]
+      },
+      scorer: {
+        id: g.scorer.id.toString(),
+        name: g.scorer.name,
+        teamId: g.team.id.toString(),
+        teamName: g.team.name,
+        number: 0, 
+        position: "FW" 
       }
-    }
-
-    return goalEvents;
+    }));
   }
 };

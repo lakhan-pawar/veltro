@@ -15,9 +15,10 @@ import { Pitch } from "./Pitch";
 import { VibeGhost } from "./VibeGhost";
 import { SceneDirector } from "./SceneDirector";
 import { AICommentary } from "../ui/AICommentary";
-import { AuraSkinSelector } from "../ui/AuraSkinSelector";
+import { AuraSelector } from "../ui/AuraSelector";
 import { MomentMinting } from "../ui/MomentMinting";
 import { useVideoRecorder } from "@/hooks/useVideoRecorder";
+import { ErrorBoundary } from "../ui/ErrorBoundary";
 
 export function Scene() {
   const [dpr, setDpr] = useState(2);
@@ -45,61 +46,63 @@ export function Scene() {
 
   return (
     <div className="w-full h-screen bg-black relative overflow-hidden font-sans">
-      <Canvas 
-        ref={canvasRef}
-        shadows 
-        dpr={dpr}
-        gl={{ 
-          preserveDrawingBuffer: true, // Needed for MediaRecorder
-          antialias: false, 
-          powerPreference: "high-performance",
-          alpha: false
-        }}
-      >
-        <PerformanceMonitor onDecline={() => setDpr(1)} onIncline={() => setDpr(2)}>
-          <AdaptiveDpr />
-        </PerformanceMonitor>
-        
-        <color attach="background" args={["#050505"]} />
-        <fog attach="fog" args={["#050505", 50, 150]} />
+      <ErrorBoundary>
+        <Canvas 
+          ref={canvasRef}
+          shadows 
+          dpr={dpr}
+          gl={{ 
+            preserveDrawingBuffer: true, // Needed for MediaRecorder
+            antialias: false, 
+            powerPreference: "high-performance",
+            alpha: false
+          }}
+        >
+          <PerformanceMonitor onDecline={() => setDpr(1)} onIncline={() => setDpr(2)}>
+            <AdaptiveDpr />
+          </PerformanceMonitor>
+          
+          <color attach="background" args={["#050505"]} />
+          <fog attach="fog" args={["#050505", 50, 150]} />
 
-        <PerspectiveCamera makeDefault position={[0, 40, 60]} fov={50} />
-        <CameraControls ref={controlsRef} makeDefault />
+          <PerspectiveCamera makeDefault position={[0, 40, 60]} fov={50} />
+          <CameraControls ref={controlsRef} makeDefault />
 
-        <ambientLight intensity={0.5} />
-        <directionalLight 
-          position={[10, 20, 10]} 
-          intensity={1.5} 
-          castShadow 
-          shadow-mapSize={[1024, 1024]}
-        />
+          <ambientLight intensity={0.5} />
+          <directionalLight 
+            position={[10, 20, 10]} 
+            intensity={1.5} 
+            castShadow 
+            shadow-mapSize={[1024, 1024]}
+          />
 
-        <Environment preset="night" />
+          <Environment preset="night" />
 
-        <Pitch />
-        
-        <VibeGhost position={[-10, 0, 5]} color="#4287f5" auraIntensity={1.5} name="Player 1" />
-        <VibeGhost position={[10, 0, -5]} color="#f54242" auraIntensity={1.2} name="Player 2" />
-        <VibeGhost position={[0, 0, 20]} color="#42f554" auraIntensity={0.8} name="Player 3" />
+          <Pitch />
+          
+          <VibeGhost position={[-10, 0, 5]} color="#4287f5" auraIntensity={1.5} name="Player 1" />
+          <VibeGhost position={[10, 0, -5]} color="#f54242" auraIntensity={1.2} name="Player 2" />
+          <VibeGhost position={[0, 0, 20]} color="#42f554" auraIntensity={0.8} name="Player 3" />
 
-        <mesh position={[0, 0.5, 0]} castShadow>
-          <sphereGeometry args={[0.5, 32, 32]} />
-          <meshStandardMaterial color="white" emissive="white" emissiveIntensity={0.5} />
-        </mesh>
+          <mesh position={[0, 0.5, 0]} castShadow>
+            <sphereGeometry args={[0.5, 32, 32]} />
+            <meshStandardMaterial color="white" emissive="white" emissiveIntensity={0.5} />
+          </mesh>
 
-        {/* Real-Time Director Sequence */}
-        <SceneDirector 
-          isPlaying={isPlaying} 
-          controlsRef={controlsRef}
-          sequence={[
-            { "timestamp": 0, "camera": "low_angle_pan" },
-            { "timestamp": 2.5, "camera": "follow_ball" },
-            { "timestamp": 4.5, "camera": "top_down_strategic" }
-          ]} 
-        />
+          {/* Real-Time Director Sequence */}
+          <SceneDirector 
+            isPlaying={isPlaying} 
+            controlsRef={controlsRef}
+            sequence={[
+              { "timestamp": 0, "camera": "low_angle_pan" },
+              { "timestamp": 2.5, "camera": "follow_ball" },
+              { "timestamp": 4.5, "camera": "top_down_strategic" }
+            ]} 
+          />
 
-        <Stats className="!left-auto !right-0 !top-auto !bottom-0" />
-      </Canvas>
+          <Stats className="!left-auto !right-0 !top-auto !bottom-0" />
+        </Canvas>
+      </ErrorBoundary>
       
       {/* UI OVERLAY - Top Left */}
       <div className="absolute top-8 left-8 text-white z-10 space-y-4">
@@ -113,7 +116,7 @@ export function Scene() {
           </p>
         </div>
         
-        <AuraSkinSelector />
+        <AuraSelector />
       </div>
 
       {/* UI OVERLAY - Top Right */}

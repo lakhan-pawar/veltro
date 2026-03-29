@@ -9,7 +9,9 @@ export const runtime = "edge";
  */
 export async function POST(req: NextRequest) {
   try {
-    const { userId, matchId, isUltra } = await req.json();
+    const body = await req.json().catch(() => ({}));
+    const { userId, matchId, isUltra } = body;
+
     if (!userId || !matchId) {
       return NextResponse.json({ error: "Missing required data" }, { status: 400 });
     }
@@ -54,6 +56,7 @@ export async function POST(req: NextRequest) {
 
 /**
  * Resolves a 6-character room code to a PartyKit room ID.
+ * Also checks capacity before allowing join.
  */
 export async function GET(req: NextRequest) {
   try {
@@ -61,10 +64,26 @@ export async function GET(req: NextRequest) {
     const code = searchParams.get("code");
     if (!code) return NextResponse.json({ error: "No code provided" }, { status: 400 });
 
-    const room = await redis.get(formatKey("rooms", code.toUpperCase()));
+    const room = await redis.get(formatKey("rooms", code.toUpperCase())) as any;
     if (!room) return NextResponse.json({ error: "Room not found" }, { status: 404 });
 
-    return NextResponse.json(room);
+    // Check capacity
+    const currentCount = await redis.get(formatKey("room-count", room.roomId)) || 0;
+    const maxCapacity = room.isUltra ? 20 : 4;
+
+    if (Number(currentCount) >= maxCapacity) {
+      return NextResponse.json({ 
+        error: "Room is full",
+        capacity: maxCapacity,
+        current: currentCount
+      }, { status: 403 });
+    }
+
+    return NextResponse.json({
+      ...room,
+      capacity: maxCapacity,
+      current: currentCount
+    });
   } catch (err) {
     console.error("[API Rooms GET FAIL]", err);
     return NextResponse.json({ error: "Internal server error" }, { status: 500 });

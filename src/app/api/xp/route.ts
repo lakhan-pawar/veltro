@@ -24,7 +24,7 @@ export async function POST(req: NextRequest) {
     if (!action) return NextResponse.json({ error: "Missing action" }, { status: 400 });
 
     // 1. Unified Fingerprint-based Authentication
-    const ip = req.headers.get("x-forwarded-for") || (req as any).ip || "127.0.0.1";
+    const ip = req.headers.get("x-forwarded-for") || "127.0.0.1";
     const ua = req.headers.get("user-agent") || "unknown";
     const userId = crypto.createHash("sha256").update(`${ip}${ua}`).digest("hex").slice(0, 16);
 

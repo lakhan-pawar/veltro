@@ -1,8 +1,8 @@
 import PartySocket from "partysocket";
 import { Vector3 } from "three";
-import type { RoomUser, ReactionEvent, RivalryRoomState } from "./types/index";
+import type { RoomUser, ReactionEvent, RivalryRoomState } from "./types/schema";
 
-type Callback = (data: any) => void;
+type Callback<T = unknown> = (data: T) => void;
 
 /**
  * RivalryRoomClient: Client-side PartyKit wrapper for real-time 3D multiplayer.
@@ -10,9 +10,13 @@ type Callback = (data: any) => void;
  */
 export class RivalryRoomClient {
   private socket: PartySocket | null = null;
-  private listeners: Map<string, Callback[]> = new Map();
+  private listeners: Map<string, Callback<unknown>[]> = new Map();
   private reconnectAttempts = 0;
   private maxReconnectAttempts = 5;
+  private reconnectTimeout: NodeJS.Timeout | null = null;
+  private roomId: string = "";
+  private userId: string = "";
+  private token?: string;
 
   constructor(private host: string) {}
 
@@ -20,12 +24,15 @@ export class RivalryRoomClient {
    * Connect to a specific Rivalry Room with exponential backoff.
    */
   async connect(roomId: string, userId: string, token?: string): Promise<void> {
+    this.roomId = roomId;
+    this.userId = userId;
+    this.token = token;
+
     this.socket = new PartySocket({
       host: this.host,
       room: roomId,
       id: userId,
       query: token ? { token } : {},
-      maxRetries: this.maxReconnectAttempts
     });
 
     this.socket.onmessage = (event) => {
@@ -40,14 +47,36 @@ export class RivalryRoomClient {
 
     this.socket.onclose = () => {
       this.emit("close", null);
+      this.handleReconnect();
     };
 
     return new Promise((resolve) => {
       this.socket?.addEventListener("open", () => {
         this.reconnectAttempts = 0;
+        this.emit("connected", null);
         resolve();
       });
     });
+  }
+
+  /**
+   * Handles automatic reconnection with exponential backoff.
+   */
+  private handleReconnect(): void {
+    if (this.reconnectAttempts >= this.maxReconnectAttempts) {
+      console.error("[PartySocket] Max reconnection attempts reached");
+      this.emit("reconnectFailed", null);
+      return;
+    }
+
+    const delay = Math.min(1000 * Math.pow(2, this.reconnectAttempts), 16000);
+    this.reconnectAttempts++;
+
+    console.log(`[PartySocket] Reconnecting in ${delay}ms (attempt ${this.reconnectAttempts}/${this.maxReconnectAttempts})`);
+    
+    this.reconnectTimeout = setTimeout(() => {
+      this.connect(this.roomId, this.userId, this.token);
+    }, delay);
   }
 
   /**
@@ -89,19 +118,25 @@ export class RivalryRoomClient {
   /**
    * Event subscription mechanism.
    */
-  on(event: string, callback: Callback): void {
+  on(event: string, callback: Callback<unknown>): void {
     const list = this.listeners.get(event) || [];
     list.push(callback);
     this.listeners.set(event, list);
   }
 
-  private emit(event: string, data: any): void {
+  private emit(event: string, data: unknown): void {
     const list = this.listeners.get(event) || [];
     list.forEach(cb => cb(data));
   }
 
   disconnect(): void {
+    if (this.reconnectTimeout) {
+      clearTimeout(this.reconnectTimeout);
+      this.reconnectTimeout = null;
+    }
     this.socket?.close();
+    this.socket = null;
     this.listeners.clear();
+    this.reconnectAttempts = 0;
   }
 }

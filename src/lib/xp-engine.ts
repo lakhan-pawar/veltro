@@ -1,6 +1,6 @@
 import { redis, formatKey } from "./redis";
-import { PRESET_AURAS } from "./aura-generator";
-import type { XPAction, XPResult, TierInfo, LeaderboardEntry, AuraProfile } from "./types/index";
+import { PRESET_AURAS } from "./constants/auras";
+import type { XPAction, XPResult, TierInfo, LeaderboardEntry, AuraProfile } from "./types/schema";
 
 export const XP_TABLE: Record<XPAction, number> = {
   REPLAY_WATCHED: 10,
@@ -87,7 +87,8 @@ export async function getLeaderboard(scope: "global" | string, limit: 50 = 50): 
  */
 export async function getUserRank(userId: string) {
   const total = await redis.zscore("veltro:leaderboard:global", userId) || 0;
-  const rank = (await (redis as any).zrevrank("veltro:leaderboard:global", userId) ?? 0) + 1;
+  const rankResult = await redis.zrevrank("veltro:leaderboard:global", userId);
+  const rank = (rankResult ?? 0) + 1;
   const totalUsers = await redis.zcard("veltro:leaderboard:global") || 1;
   
   const tierIndex = TIER_THRESHOLDS.findIndex(t => total < t.threshold) - 1;

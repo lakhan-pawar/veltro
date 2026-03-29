@@ -8,7 +8,7 @@ import {
   X,
   Medal,
 } from "lucide-react";
-import type { LeaderboardEntry } from "@/lib/types/index";
+import type { LeaderboardEntry } from "@/lib/types/schema";
 
 /**
  * LeaderboardPanel: Side-bar social competition view.
@@ -22,10 +22,10 @@ export function LeaderboardPanel() {
 
   // Mocked data for preview logic
   const MOCK_ENTRIES: LeaderboardEntry[] = [
-    { rank: 1, userId: "u1", name: "Prophet Alpha", score: 12450, tier: "Oracle", color: "#FFD700" },
-    { rank: 2, userId: "u2", name: "Goal Master", score: 8760, tier: "Legend", color: "#C0C0C0" },
-    { rank: 3, userId: "u3", name: "Vibe Ghost", score: 5420, tier: "Ultra", color: "#CD7F32" },
-    { rank: 4, userId: "u4", name: "Replay Scout", score: 3220, tier: "Ultra", color: "#8B5CF6" },
+    { rank: 1, userId: "u1", name: "Prophet Alpha", score: 12450, xp: 12450, tier: "Oracle", color: "#FFD700" },
+    { rank: 2, userId: "u2", name: "Goal Master", score: 8760, xp: 8760, tier: "Legend", color: "#C0C0C0" },
+    { rank: 3, userId: "u3", name: "Vibe Ghost", score: 5420, xp: 5420, tier: "Ultra", color: "#CD7F32" },
+    { rank: 4, userId: "u4", name: "Replay Scout", score: 3220, xp: 3220, tier: "Ultra", color: "#8B5CF6" },
   ];
 
   useEffect(() => {
@@ -98,7 +98,7 @@ export function LeaderboardPanel() {
                        className="w-10 h-10 rounded-full border border-black/20 flex items-center justify-center text-[10px] font-black" 
                        style={{ backgroundColor: entry.color, color: "#fff" }}
                      >
-                        {entry.name[0]}
+                        {entry.name?.[0] || "?"}
                      </div>
 
                      <div className="flex-1">

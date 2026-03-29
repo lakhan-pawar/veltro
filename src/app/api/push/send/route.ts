@@ -44,9 +44,10 @@ export async function POST(req: NextRequest) {
           const sub = JSON.parse(subStr);
           await webPush.sendNotification(sub, payload);
           return true;
-        } catch (err: any) {
+        } catch (err) {
           // If 410 (Gone) or 404 (Not Found), delete expired subscription
-          if (err.statusCode === 410 || err.statusCode === 404) {
+          const error = err as { statusCode?: number };
+          if (error.statusCode === 410 || error.statusCode === 404) {
             await redis.srem(key, subStr);
           }
           throw err;

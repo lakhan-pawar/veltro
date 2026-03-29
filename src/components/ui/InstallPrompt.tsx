@@ -1,105 +1,123 @@
 "use client";
 
-import React, { useState, useEffect } from "react";
+import React, { useEffect, useState } from "react";
 import { motion, AnimatePresence } from "framer-motion";
-import { 
-  PlusCircle, 
-  X, 
-  Smartphone, 
-  Zap, 
-  Download, 
-  ShieldCheck 
-} from "lucide-react";
+
+const DISMISS_KEY = "veltro-install-dismissed";
+const REPLAY_COUNT_KEY = "veltro-replay-count";
 
 /**
- * InstallPrompt: Progressive Web App install incentive.
- * Controls the deferred prompt logic for adding Veltro to Home Screen.
+ * PWA Install Prompt component.
+ * 
+ * Triggers:
+ * - After 30 seconds on site, OR
+ * - After viewing 2 replays
+ * 
+ * Dismissal:
+ * - Stores localStorage flag
+ * - Never shows again after 2 dismissals
  */
 export function InstallPrompt() {
-  const [deferredPrompt, setDeferredPrompt] = useState<any>(null);
-  const [show, setShow] = useState(false);
-  const [viewCount, setViewCount] = useState(0);
+  const [prompt, setPrompt] = useState<BeforeInstallPromptEvent | null>(null);
+  const [visible, setVisible] = useState(false);
 
   useEffect(() => {
-    // 1. Listen for Install Event
-    const handler = (e: any) => {
-       e.preventDefault();
-       setDeferredPrompt(e);
-       
-       // Analytics: 30s Delay + 2 Replay Check
-       const dismissCount = parseInt(localStorage.getItem("veltro_pwa_dismissed") || "0");
-       if (dismissCount >= 2) return;
+    // Check if already dismissed twice
+    const dismissCount = parseInt(localStorage.getItem(DISMISS_KEY) || "0", 10);
+    if (dismissCount >= 2) return;
 
-       const timer = setTimeout(() => {
-          setShow(true);
-       }, 30000); // 30s delay
-
-       return () => clearTimeout(timer);
+    // Listen for beforeinstallprompt event
+    const handler = (e: Event) => {
+      e.preventDefault();
+      setPrompt(e as BeforeInstallPromptEvent);
     };
 
     window.addEventListener("beforeinstallprompt", handler);
-    return () => window.removeEventListener("beforeinstallprompt", handler);
-  }, []);
+
+    // Trigger 1: Show after 30 seconds
+    const timer = setTimeout(() => {
+      if (prompt) setVisible(true);
+    }, 30000);
+
+    // Trigger 2: Show after 2 replays viewed
+    const checkReplayCount = () => {
+      const count = parseInt(localStorage.getItem(REPLAY_COUNT_KEY) || "0", 10);
+      if (count >= 2 && prompt) {
+        setVisible(true);
+      }
+    };
+
+    window.addEventListener("replay-viewed", checkReplayCount);
+
+    return () => {
+      window.removeEventListener("beforeinstallprompt", handler);
+      window.removeEventListener("replay-viewed", checkReplayCount);
+      clearTimeout(timer);
+    };
+  }, [prompt]);
 
   const handleInstall = async () => {
-    if (!deferredPrompt) return;
-    deferredPrompt.prompt();
-    const { outcome } = await deferredPrompt.userChoice;
-    console.log(`[PWA Install Outcome]: ${outcome}`);
-    setShow(false);
-    setDeferredPrompt(null);
+    if (!prompt) return;
+    
+    prompt.prompt();
+    const { outcome } = await prompt.userChoice;
+    
+    if (outcome === "accepted") {
+      setVisible(false);
+      localStorage.setItem(DISMISS_KEY, "0"); // Reset on install
+    }
   };
 
   const handleDismiss = () => {
-    setShow(false);
-    const count = parseInt(localStorage.getItem("veltro_pwa_dismissed") || "0");
-    localStorage.setItem("veltro_pwa_dismissed", (count + 1).toString());
+    setVisible(false);
+    const currentCount = parseInt(localStorage.getItem(DISMISS_KEY) || "0", 10);
+    localStorage.setItem(DISMISS_KEY, String(currentCount + 1));
   };
 
   return (
     <AnimatePresence>
-      {show && (
+      {visible && (
         <motion.div
-           initial={{ y: 100, opacity: 0 }}
-           animate={{ y: 0, opacity: 1 }}
-           exit={{ y: 100, opacity: 0 }}
-           className="fixed bottom-32 left-8 right-8 z-[100] max-w-sm mx-auto bg-black/40 backdrop-blur-3xl border border-white/10 rounded-[40px] p-8 shadow-[0_0_80px_rgba(123,47,255,0.1)] overflow-hidden"
+          initial={{ y: 100, opacity: 0 }}
+          animate={{ y: 0, opacity: 1 }}
+          exit={{ y: 100, opacity: 0 }}
+          className="fixed bottom-24 left-1/2 -translate-x-1/2 z-[100] w-[90%] max-w-md"
         >
-           {/* Background Glow */}
-           <div className="absolute -top-32 -left-32 w-64 h-64 bg-electric-violet/20 blur-[80px] pointer-events-none" />
-
-           <div className="relative space-y-6">
-              <div className="flex items-start justify-between">
-                 <div className="w-16 h-16 bg-white rounded-3xl flex items-center justify-center shadow-2xl">
-                    <Zap className="w-8 h-8 text-black" fill="currentColor" />
-                 </div>
-                 <button onClick={handleDismiss} className="w-10 h-10 bg-white/5 rounded-full flex items-center justify-center text-white/40 hover:text-white">
-                    <X className="w-4 h-4" />
-                 </button>
+          <div className="bg-[#111111]/90 backdrop-blur-xl border border-white/10 p-6 rounded-3xl flex items-center justify-between shadow-2xl">
+            <div className="flex items-center gap-4">
+              <div className="w-12 h-12 bg-gradient-to-tr from-[#7B2FFF] to-[#A167FF] rounded-2xl flex items-center justify-center font-black text-xl">
+                V
               </div>
-
-              <div className="space-y-2">
-                 <h3 className="text-2xl font-black text-white italic uppercase tracking-tighter">Install Veltro</h3>
-                 <p className="text-xs text-white/40 font-bold uppercase tracking-widest leading-relaxed">
-                    ADD TO HOME SCREEN FOR OFFLINE REPLAYS AND SMARTER GOAL ALERTS.
-                 </p>
+              <div>
+                <h3 className="text-white font-bold text-lg">Veltro</h3>
+                <p className="text-white/50 text-xs">Install for the best replay experience.</p>
               </div>
-
-              <button 
-                onClick={handleInstall}
-                className="w-full py-5 bg-white rounded-2xl flex items-center justify-center gap-3 text-sm font-black text-black hover:scale-[1.02] transition-transform uppercase tracking-widest italic"
+            </div>
+            
+            <div className="flex gap-2">
+              <button
+                onClick={handleDismiss}
+                className="text-white/50 px-4 py-3 rounded-2xl font-bold text-sm hover:text-white transition-colors"
               >
-                  <Download className="w-4 h-4" />
-                  GET THE APP
+                Later
               </button>
-
-              <div className="flex items-center justify-center gap-2 text-[10px] text-white/20 font-black tracking-widest uppercase">
-                 <ShieldCheck className="w-3 h-3" />
-                 SECURE PROGRESSIVE WEB APP
-              </div>
-           </div>
+              <button
+                onClick={handleInstall}
+                className="bg-white text-black px-6 py-3 rounded-2xl font-bold text-sm hover:scale-105 transition-transform"
+              >
+                Install
+              </button>
+            </div>
+          </div>
         </motion.div>
       )}
     </AnimatePresence>
   );
 }
+
+// Type definition for beforeinstallprompt event
+interface BeforeInstallPromptEvent extends Event {
+  prompt: () => Promise<void>;
+  userChoice: Promise<{ outcome: "accepted" | "dismissed" }>;
+}
+

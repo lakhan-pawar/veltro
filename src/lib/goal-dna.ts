@@ -1,4 +1,4 @@
-import type { NormalizedGoalEvent, AuraProfile, ShotEvent } from "./types/index";
+import type { NormalizedGoalEvent, AuraProfile, ShotEvent } from "./types/schema";
 
 /**
  * GoalDNA: Visual stat card generator for viral sharing.
@@ -22,7 +22,7 @@ export async function generateDNACard(
     canvas.height = height;
   }
 
-  const ctx = canvas.getContext("2d") as any;
+  const ctx = canvas.getContext("2d") as CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D | null;
   if (!ctx) throw new Error("Canvas context failed");
 
   // DRAW SEQUENCE
@@ -44,7 +44,7 @@ export async function generateDNACard(
 }
 
 // 1. GRADIENT BACKGROUND
-function drawBackground(ctx: CanvasRenderingContext2D, w: number, h: number, aura: AuraProfile) {
+function drawBackground(ctx: CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D, w: number, h: number, aura: AuraProfile) {
   const grad = ctx.createLinearGradient(0, 0, 0, h);
   grad.addColorStop(0, `${aura.primaryColor}33`); // 20% opacity hex
   grad.addColorStop(1, "#000000");
@@ -53,8 +53,8 @@ function drawBackground(ctx: CanvasRenderingContext2D, w: number, h: number, aur
 }
 
 // 2. PITCH MINIMAP
-function drawPitchMinimap(ctx: CanvasRenderingContext2D, w: number, h: number, event: NormalizedGoalEvent, aura: AuraProfile) {
-  const shot = (event as any).shot as ShotEvent | undefined;
+function drawPitchMinimap(ctx: CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D, w: number, h: number, event: NormalizedGoalEvent, aura: AuraProfile) {
+  const shot = event.shot;
   const mx = w / 2;
   const my = h * 0.4;
   const pw = 800;
@@ -70,7 +70,7 @@ function drawPitchMinimap(ctx: CanvasRenderingContext2D, w: number, h: number, e
   ctx.stroke();
 
   // Shot position (Relative to pitch 105x68)
-  const px = mx + (shot?.distance || 10) * 5; // simplified placement
+  const px = mx + (shot?.distanceM || 10) * 5; // simplified placement
   const py = my;
 
   // Dotted Line to Goal
@@ -95,14 +95,14 @@ function drawPitchMinimap(ctx: CanvasRenderingContext2D, w: number, h: number, e
 }
 
 // 3. STAT ROW
-function drawStatRow(ctx: CanvasRenderingContext2D, w: number, h: number, event: NormalizedGoalEvent) {
-  const shot = (event as any).shot as ShotEvent | undefined;
+function drawStatRow(ctx: CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D, w: number, h: number, event: NormalizedGoalEvent) {
+  const shot = event.shot;
   const y = h * 0.75;
   const items = [
-    { val: `${shot?.distance || "0"}M`, label: "DISTANCE" },
+    { val: `${shot?.distanceM || "0"}M`, label: "DISTANCE" },
     { val: "102K", label: "SPEED" },
     { val: shot?.xG || "0.0", label: "xG SCORE" },
-    { val: `${event.match.minute}'`, label: "MINUTE" }
+    { val: `${event.minute}'`, label: "MINUTE" }
   ];
 
   ctx.textAlign = "center";
@@ -118,18 +118,18 @@ function drawStatRow(ctx: CanvasRenderingContext2D, w: number, h: number, event:
 }
 
 // 4. PLAYER CHAIN
-function drawPlayerChain(ctx: CanvasRenderingContext2D, w: number, h: number, event: NormalizedGoalEvent, aura: AuraProfile) {
+function drawPlayerChain(ctx: CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D, w: number, h: number, event: NormalizedGoalEvent, aura: AuraProfile) {
   const y = h * 0.6;
   ctx.textAlign = "center";
   ctx.fillStyle = "#fff";
   ctx.font = "italic 900 50px sans-serif";
   
-  const chainText = `${event.assist?.name || 'PLAY'} → ${event.scorer.name} → GOAL`;
+  const chainText = `PLAY → ${event.playerName} → GOAL`;
   ctx.fillText(chainText.toUpperCase(), w / 2, y);
 }
 
 // 5. AURA TAG (Bottom Left)
-function drawAuraTag(ctx: CanvasRenderingContext2D, w: number, h: number, aura: AuraProfile) {
+function drawAuraTag(ctx: CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D, w: number, h: number, aura: AuraProfile) {
   ctx.textAlign = "left";
   ctx.fillStyle = aura.primaryColor;
   ctx.font = "900 120px italic sans-serif";
@@ -141,7 +141,7 @@ function drawAuraTag(ctx: CanvasRenderingContext2D, w: number, h: number, aura: 
 }
 
 // 6. WATERMARK (Bottom Right)
-function drawVeltroWatermark(ctx: CanvasRenderingContext2D, w: number, h: number) {
+function drawVeltroWatermark(ctx: CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D, w: number, h: number) {
   ctx.textAlign = "right";
   ctx.fillStyle = "rgba(255,255,255,0.2)";
   ctx.font = "italic 900 80px sans-serif";

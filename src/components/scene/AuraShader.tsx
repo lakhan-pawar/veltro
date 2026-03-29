@@ -1,96 +1,112 @@
+/**
+ * Aura Shader Component
+ * 
+ * Custom ShaderMaterial for Vibe-Ghost silhouettes with dynamic aura effects.
+ * Features:
+ * - Fresnel edge glow
+ * - Animated shimmer wave
+ * - Smooth aura transitions
+ * - Dual-color gradient support
+ */
+
 "use client";
 
-import * as THREE from "three";
-import React, { useMemo, useRef } from "react";
+import { useRef, useMemo } from "react";
 import { useFrame } from "@react-three/fiber";
+import { ShaderMaterial } from "three";
+import type { AuraProfile } from "@/lib/types";
 
 interface AuraShaderProps {
-  primaryColor: string;
-  secondaryColor: string;
+  aura: AuraProfile;
   intensity?: number;
-  blendFactor?: number; // 0 to 1 for transition
 }
 
 /**
- * AuraShader: A custom GLSL material for Veltro Silhouettes.
- * Features: Fresnel edge highlighting, animated shimmering, and 
- * smooth color blending.
+ * Vertex shader for Aura effect.
+ * Passes UV coordinates and world position to fragment shader.
  */
-export function AuraShader({ 
-  primaryColor, 
-  secondaryColor, 
-  intensity = 1.0, 
-  blendFactor = 0.0 
-}: AuraShaderProps) {
-  const materialRef = useRef<THREE.ShaderMaterial>(null);
+const vertexShader = `
+varying vec2 vUv;
+varying vec3 vPosition;
+varying vec3 vNormal;
 
-  const uniforms = useMemo(() => ({
-    uTime: { value: 0 },
-    uPrimaryColor: { value: new THREE.Color(primaryColor) },
-    uSecondaryColor: { value: new THREE.Color(secondaryColor) },
-    uIntensity: { value: intensity },
-    uBlendFactor: { value: blendFactor },
-  }), []);
+void main() {
+  vUv = uv;
+  vPosition = position;
+  vNormal = normalize(normalMatrix * normal);
+  gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+}
+`;
 
-  // Sync props to uniforms
-  useMemo(() => {
-    if (materialRef.current) {
-      materialRef.current.uniforms.uPrimaryColor.value.set(primaryColor);
-      materialRef.current.uniforms.uSecondaryColor.value.set(secondaryColor);
-      materialRef.current.uniforms.uIntensity.value = intensity;
-      materialRef.current.uniforms.uBlendFactor.value = blendFactor;
-    }
-  }, [primaryColor, secondaryColor, intensity, blendFactor]);
+/**
+ * Fragment shader for Aura effect.
+ * Implements:
+ * - Base color fill with primaryColor
+ * - Fresnel edge glow using dot(normal, viewDir)
+ * - Animated shimmer wave with sin(uTime)
+ */
+const fragmentShader = `
+uniform vec3 uPrimaryColor;
+uniform vec3 uSecondaryColor;
+uniform float uTime;
+uniform float uIntensity;
+uniform float uBlendFactor;
 
+varying vec2 vUv;
+varying vec3 vPosition;
+varying vec3 vNormal;
+
+void main() {
+  // Base color
+  vec3 baseColor = uPrimaryColor;
+  
+  // Fresnel edge glow
+  vec3 viewDirection = normalize(cameraPosition - vPosition);
+  float fresnel = pow(1.0 - abs(dot(vNormal, viewDirection)), 2.5);
+  vec3 edgeGlow = uSecondaryColor * fresnel * uIntensity;
+  
+  // Animated shimmer wave
+  float shimmer = sin(uTime * 2.0 + vPosition.y * 4.0) * 0.15 + 0.85;
+  
+  // Combine effects
+  vec3 finalColor = mix(baseColor, baseColor + edgeGlow, shimmer);
+  
+  // Smooth transition support via uBlendFactor
+  float alpha = 0.9 * shimmer * uIntensity;
+  
+  gl_FragColor = vec4(finalColor, alpha);
+}
+`;
+
+/**
+ * AuraShader component for Vibe-Ghost silhouettes.
+ * Applies custom shader with animated effects.
+ */
+export function AuraShader({ aura, intensity = 1.0 }: AuraShaderProps) {
+  const materialRef = useRef<ShaderMaterial>(null);
+
+  // Parse hex colors to RGB
+  const primaryRGB = useMemo(() => hexToRGB(aura.primaryColor), [aura.primaryColor]);
+  const secondaryRGB = useMemo(() => hexToRGB(aura.secondaryColor), [aura.secondaryColor]);
+
+  // Shader uniforms
+  const uniforms = useMemo(
+    () => ({
+      uPrimaryColor: { value: primaryRGB },
+      uSecondaryColor: { value: secondaryRGB },
+      uTime: { value: 0 },
+      uIntensity: { value: intensity },
+      uBlendFactor: { value: 1.0 },
+    }),
+    [primaryRGB, secondaryRGB, intensity]
+  );
+
+  // Update time uniform every frame
   useFrame((state) => {
     if (materialRef.current) {
-      materialRef.current.uniforms.uTime.value = state.clock.getElapsedTime();
+      materialRef.current.uniforms.uTime.value = state.clock.elapsedTime;
     }
   });
-
-  const vertexShader = `
-    varying vec3 vNormal;
-    varying vec3 vWorldPosition;
-    varying vec3 vViewDir;
-
-    void main() {
-      vNormal = normalize(normalMatrix * normal);
-      vec4 worldPos = modelMatrix * vec4(position, 1.0);
-      vWorldPosition = worldPos.xyz;
-      vViewDir = normalize(cameraPosition - worldPos.xyz);
-      
-      gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
-    }
-  `;
-
-  const fragmentShader = `
-    uniform float uTime;
-    uniform vec3 uPrimaryColor;
-    uniform vec3 uSecondaryColor;
-    uniform float uIntensity;
-    uniform float uBlendFactor;
-
-    varying vec3 vNormal;
-    varying vec3 vViewDir;
-    varying vec3 vWorldPosition;
-
-    void main() {
-      // 1. Fresnel Effect (Edge Highlighting)
-      float fresnel = pow(1.0 - dot(vNormal, vViewDir), 3.0);
-      
-      // 2. Animated Shimmer
-      float shimmer = sin(uTime * 3.0 + vWorldPosition.y * 5.0) * 0.15;
-      
-      // 3. Color Selection & Mixing
-      vec3 base = mix(uPrimaryColor, uSecondaryColor, shimmer + 0.5);
-      vec3 finalColor = base + (fresnel * base * uIntensity);
-      
-      // 4. Alpha logic
-      float alpha = 0.7 + shimmer;
-      
-      gl_FragColor = vec4(finalColor, alpha);
-    }
-  `;
 
   return (
     <shaderMaterial
@@ -99,9 +115,20 @@ export function AuraShader({
       fragmentShader={fragmentShader}
       uniforms={uniforms}
       transparent
-      depthTest={true}
       depthWrite={false}
-      blending={THREE.AdditiveBlending}
     />
   );
+}
+
+/**
+ * Converts hex color string to THREE.js RGB array.
+ */
+function hexToRGB(hex: string): [number, number, number] {
+  const result = /^#?([a-f\d]{2})([a-f\d]{2})([a-f\d]{2})$/i.exec(hex);
+  if (!result) return [0.42, 0.27, 0.76]; // Fallback to phantom purple
+  return [
+    parseInt(result[1], 16) / 255,
+    parseInt(result[2], 16) / 255,
+    parseInt(result[3], 16) / 255,
+  ];
 }

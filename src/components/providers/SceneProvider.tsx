@@ -2,7 +2,7 @@
 
 import React, { createContext, useContext, useState, useRef, MutableRefObject } from "react";
 import { Vector3 } from "three";
-import type { SceneMode, NormalizedGoalEvent, CameraScript } from "@/lib/types/index";
+import type { SceneMode, NormalizedGoalEvent, CameraScript } from "@/lib/types/schema";
 
 interface SceneContextType {
   sceneMode: SceneMode;
@@ -25,8 +25,16 @@ const SceneContext = createContext<SceneContextType | null>(null);
 
 /**
  * Global Scene Context Provider for Veltro.
- * Manages the transition between different scene modes and shares high-frequency
- * data (like ball position) via Refs to avoid bridge overhead.
+ * 
+ * Provides:
+ * - sceneMode, setSceneMode: Current scene state (idle, loading, playing, etc)
+ * - goalEvent, setGoalEvent: Current goal being replayed
+ * - cameraScript, setCameraScript: Camera animation script from Groq
+ * - ballPosition: MutableRefObject<Vector3> - Updated every frame without re-renders
+ * - isSlowMo, setIsSlowMo: Slow-motion state for UI reactions
+ * 
+ * BallPosition is a React ref to allow 60fps updates without triggering re-renders.
+ * This avoids React bridge overhead for high-frequency position updates.
  */
 export function SceneProvider({ children }: { children: React.ReactNode }) {
   const [sceneMode, setSceneMode] = useState<SceneMode>("idle");
@@ -37,8 +45,12 @@ export function SceneProvider({ children }: { children: React.ReactNode }) {
   const [isHost, setIsHost] = useState(false);
   const multiplayerClient = useRef<any>(null);
   
-  // Use a Ref for the ball position to allow 60fps updates without React re-renders
-  const ballPosition = useRef(new Vector3(0, 0, 0));
+  // BallPosition is a React ref (MutableRefObject<Vector3>) updated every frame
+  // Never triggers re-render - critical for 60fps performance
+  const ballPosition = useRef<Vector3>(null!);
+  if (typeof window !== 'undefined' && !ballPosition.current) {
+    ballPosition.current = new Vector3(0, 0, 0);
+  }
 
   const value = {
     sceneMode,

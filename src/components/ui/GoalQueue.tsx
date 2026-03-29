@@ -2,12 +2,25 @@
 
 import React from "react";
 import { motion, AnimatePresence } from "framer-motion";
-import { useSceneContext } from "../scene/useSceneContext";
-import { Trophy, Zap } from "lucide-react";
+import { useSceneContext } from "@/components/scene";
+import { Trophy, Clock, ChevronRight, Zap } from "lucide-react";
 
 /**
  * GoalQueue: Floating 3D perspective cards below the Energy Orb.
- * Navigation via tapping cards to trigger goal replays.
+ * 
+ * Displays available goal replays as interactive cards with CSS perspective transform
+ * (not Three.js) for the 3D card stack effect. Users tap a card to trigger that goal's replay.
+ * 
+ * Card content:
+ * - Player name
+ * - Minute of goal
+ * - Score change
+ * - Small xG (expected goals) indicator
+ * 
+ * Animation: Cards slide in from bottom with Framer Motion spring animation,
+ * staggered by 0.1s delay per card.
+ * 
+ * Visibility: Appears when sceneMode is "idle" or "loading" (live match).
  */
 export function GoalQueue() {
   const { sceneMode, setSceneMode, setGoalEvent } = useSceneContext();

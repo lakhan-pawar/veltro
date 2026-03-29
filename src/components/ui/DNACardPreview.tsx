@@ -2,7 +2,7 @@
 
 import React, { useState, useEffect, useRef } from "react";
 import { motion, AnimatePresence } from "framer-motion";
-import { useSceneContext } from "../scene/useSceneContext";
+import { useSceneContext } from "@/components/scene";
 import { generateDNACard } from "@/lib/goal-dna";
 import { 
   Download, 
@@ -15,7 +15,7 @@ import {
   Image as ImageIcon,
   Loader2
 } from "lucide-react";
-import type { AuraProfile } from "@/lib/types/index";
+import type { AuraProfile } from "@/lib/types/schema";
 
 /**
  * DNACardPreview: Interactive viral asset preview.
@@ -41,7 +41,9 @@ export function DNACardPreview({ aura }: { aura: AuraProfile }) {
        setLoading(false);
     });
 
-    setCaption(`${goalEvent.scorer.name} just scored. Match-defining moment. #Veltro #WorldCup2026`);
+    if (goalEvent) {
+      setCaption(`${goalEvent.playerName} just scored. Match-defining moment. #Veltro #WorldCup2026`);
+    }
 
     return () => {
        if (previewUrl) URL.revokeObjectURL(previewUrl);

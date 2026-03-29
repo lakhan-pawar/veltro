@@ -1,9 +1,73 @@
-import { Vector3 } from "three";
+/**
+ * Canonical Type Definitions for Veltro
+ * 
+ * This file provides the complete type system for the Veltro app, which reconstructs
+ * live soccer goals into 3D cinematic scenes. Data flows from sports APIs → normalization →
+ * Groq AI Director → React Three Fiber rendering.
+ * 
+ * Type Categories:
+ * 1. Sports Data Types - Raw and normalized match/goal events
+ * 2. Camera Script Types - AI-generated cinematic instructions
+ * 3. Scene State Types - 3D rendering state management
+ * 4. API Response Types - Infrastructure and caching
+ * 5. Share Types - Export and device capabilities
+ * 6. Gamification Types - XP, streaks, predictions
+ */
 
-// --- SPORTS DATA TYPES ---
+import type * as THREE from "three";
+
+// ============================================================================
+// 1. SPORTS DATA TYPES
+// ============================================================================
 
 /**
- * Metadata for a football match including teams, score, and competition details.
+ * Raw match event data from external sports APIs (ESPN, API-Football, etc.)
+ * This is the unprocessed format before normalization.
+ */
+export interface RawMatchEvent {
+  readonly id: string;
+  readonly type: string;
+  readonly minute: number;
+  readonly team: {
+    readonly id: string;
+    readonly name: string;
+  };
+  readonly player?: {
+    readonly id: string;
+    readonly name: string;
+  };
+  readonly detail?: string;
+  readonly comments?: string;
+  readonly coordinates?: {
+    readonly x?: number;
+    readonly y?: number;
+  };
+}
+
+/**
+ * Canonical normalized goal event format used throughout Veltro.
+ * All sports adapters must transform their data into this schema.
+ */
+export interface NormalizedGoalEvent {
+  readonly id: string;
+  readonly eventId?: string;
+  readonly matchId: string;
+  readonly minute: number;
+  readonly playerName: string;
+  readonly playerId: string;
+  readonly team: string;
+  readonly competition: string;
+  readonly timestamp: string;
+  ballPath: [number, number, number][];
+  readonly xG?: number | string;
+  readonly match: MatchMeta;
+  readonly scorer: PlayerMeta;
+  readonly assist?: PlayerMeta;
+  readonly shot?: ShotEvent;
+}
+
+/**
+ * Match metadata including teams, score, and competition info.
  */
 export interface MatchMeta {
   readonly id: string;
@@ -17,7 +81,7 @@ export interface MatchMeta {
 }
 
 /**
- * Metadata for a soccer player.
+ * Player metadata from sports APIs.
  */
 export interface PlayerMeta {
   readonly id: string;
@@ -25,173 +89,206 @@ export interface PlayerMeta {
   readonly teamId: string;
   readonly teamName: string;
   readonly number: number;
-  readonly position: "GK" | "DF" | "MF" | "FW";
+  readonly position: string;
+  readonly nationality?: string;
 }
 
 /**
- * Spatio-temporal coordinate for the ball in 3D space with a timestamp.
+ * Single ball coordinate in 3D space with timestamp.
+ * Used for trajectory reconstruction and physics simulation.
  */
 export interface BallCoordinate {
   readonly x: number;
   readonly y: number;
   readonly z: number;
-  readonly t: number; // Time offset in seconds
+  readonly t: number;
 }
 
 /**
- * Raw match event structure from sports data providers (ESPN/API-Football).
- * Represents the source data before normalization into the Veltro schema.
+ * Shot event data extending NormalizedGoalEvent with ballistics.
+ * Includes xG (expected goals), distance, angle, and shot characteristics.
  */
-export interface RawMatchEvent {
-  readonly providerId: string;
-  readonly provider: "espn" | "api-football";
-  readonly timestamp: string;
-  readonly rawPayload: Record<string, unknown>;
+export interface ShotEvent {
+  readonly shotType?: string;
+  readonly distanceM: number;
+  readonly xG?: number | string;
+  readonly coordX?: number;
+  readonly coordY?: number;
+  readonly coordZ?: number;
+  readonly speedKmh?: number;
+  readonly angle?: number;
 }
 
-/**
- * Normalized representation of a goal event, used throughout the Veltro pipeline.
- */
-export interface NormalizedGoalEvent {
-  readonly eventId: string;
-  readonly match: MatchMeta;
-  readonly scorer: PlayerMeta;
-  readonly assist?: PlayerMeta;
-  readonly timestamp: string;
-  readonly ballPath: readonly BallCoordinate[];
-}
+// ============================================================================
+// 2. CAMERA SCRIPT TYPES (Groq Director Output)
+// ============================================================================
 
 /**
- * Detailed shot data extending the normalized goal event with spatial and quality metrics.
- */
-export interface ShotEvent extends NormalizedGoalEvent {
-  readonly xG: number;
-  readonly distance: number; // in meters
-  readonly angle: number; // in degrees from center of goal
-  readonly shotType: "header" | "left-foot" | "right-foot" | "other";
-}
-
-// --- CAMERA SCRIPT TYPES (Groq Director output) ---
-
-/**
- * Union of valid easing functions for smooth camera transitions between keyframes.
+ * Easing function names for camera movement interpolation.
  */
 export type EasingFunction = 
-  | "linear" 
-  | "easeInQuad" 
-  | "easeOutQuad" 
-  | "easeInOutQuad" 
-  | "easeInCubic" 
-  | "easeOutCubic" 
+  | "linear"
+  | "easeIn"
+  | "easeOut"
+  | "easeInOut"
+  | "easeOutCubic"
   | "easeInOutCubic"
-  | "lerp";
+  | "easeInQuad"
+  | "easeOutQuad";
 
 /**
- * Predefined camera animation presets used for fallback scenarios when script generation is unavailable.
+ * Preset camera script names for fallback scenarios.
  */
 export type PresetName = 
-  | "tactical_side" 
-  | "behind_goal" 
-  | "cinematic_orbit" 
-  | "follow_ball" 
-  | "drone_sweep";
+  | "wide-angle"
+  | "close-up"
+  | "aerial"
+  | "ground-level"
+  | "cinematic"
+  | "broadcast"
+  | "behind-goal"
+  | "tracking-shot";
 
 /**
- * A single keyframe defining the camera's state at a specific frame.
+ * Single keyframe in a camera animation sequence.
+ * Defines camera position, target, FOV, and easing at a specific frame.
  */
 export interface CameraKeyframe {
   readonly frame: number;
-  readonly cameraPos: readonly [number, number, number];
-  readonly cameraTarget: readonly [number, number, number] | "ball" | "goal";
+  cameraPos: [number, number, number];
+  cameraTarget: [number, number, number] | "ball" | "goal";
   readonly fov: number;
   readonly ease: EasingFunction;
 }
 
 /**
- * Visual effects parameters for cinematic rendering, including slow motion and camera shake.
+ * Visual effects parameters for cinematic enhancement.
+ * Controls slow-motion, camera shake, and celebration triggers.
  */
 export interface FxParams {
   readonly slowMotionStartFrame?: number;
-  readonly slowMotionFactor: number; // 1.0 is normal speed
+  readonly slowMotionFactor: number;
   readonly shakeIntensity: number;
   readonly celebrationTriggerFrame?: number;
-  readonly actorId?: string; // Target player ID for post-goal focus
+  readonly actorId?: string;
 }
 
 /**
- * Metadata for a generated camera script, used for hashing and caching.
+ * Metadata about the generated camera script.
  */
 export interface ScriptMeta {
   readonly matchId: string;
   readonly eventHash: string;
   readonly generatedMs: number;
+  readonly model?: string;
 }
 
 /**
- * Complete camera script generated by the Groq Director for a 3D replay.
+ * Complete camera script generated by Groq AI Director.
+ * Contains all keyframes, effects, and metadata for cinematic playback.
  */
 export interface CameraScript {
   readonly meta: ScriptMeta;
   readonly durationFrames: number;
   readonly fps: number;
-  readonly keyframes: readonly CameraKeyframe[];
+  keyframes: CameraKeyframe[];
   readonly fx: FxParams;
   readonly fallbackPreset: PresetName;
 }
 
-// --- SCENE STATE TYPES ---
+// ============================================================================
+// 3. SCENE STATE TYPES
+// ============================================================================
 
 /**
- * Current operational mode of the Three.js 3D scene.
+ * Current mode of the 3D scene and UI.
  */
-export type SceneMode = "idle" | "loading" | "playing" | "paused" | "sharing";
+export type SceneMode = 
+  | "idle"
+  | "loading"
+  | "playing"
+  | "paused"
+  | "sharing"
+  | "aura"
+  | "cinematic"
+  | "replay"
+  | "spectator";
 
 /**
- * Real-time state of an individual player model in the 3D environment.
+ * Player instance in the 3D scene (Vibe-Ghost representation).
  */
 export interface PlayerInstance {
   readonly id: string;
-  readonly position: Vector3;
+  readonly name: string;
+  readonly position: THREE.Vector3;
   readonly color: string;
   readonly team: "home" | "away";
 }
 
 /**
- * Real-time state of the ball, including physics data and historical trail positions.
+ * Ball state in the 3D scene including physics and trail.
  */
 export interface BallState {
-  readonly position: Vector3;
-  readonly velocity: Vector3;
-  readonly trailPositions: readonly Vector3[];
+  readonly position: THREE.Vector3;
+  readonly velocity: THREE.Vector3;
+  trailPositions: THREE.Vector3[];
 }
 
 /**
- * Global state of the 3D replay scene, containing all dynamic data for rendering.
+ * Complete 3D scene state for rendering and playback.
  */
 export interface SceneState {
   readonly mode: SceneMode;
-  readonly goalEvent: NormalizedGoalEvent;
-  readonly cameraScript: CameraScript;
-  readonly players: readonly PlayerInstance[];
+  readonly goalEvent: NormalizedGoalEvent | null;
+  readonly cameraScript: CameraScript | null;
+  players: PlayerInstance[];
   readonly ball: BallState;
   readonly frame: number;
   readonly fps: number;
 }
 
-// --- API RESPONSE TYPES ---
+// ============================================================================
+// 4. API RESPONSE TYPES
+// ============================================================================
 
 /**
- * Standard API response wrapper including caching metadata and data source tracking.
+ * API Shield response wrapper with caching metadata.
+ * Provides transparency about data source and freshness.
  */
 export interface ApiShieldResponse<T> {
   readonly data: T;
   readonly cached: boolean;
   readonly ttl: number;
-  readonly source: string;
+  readonly source: 
+    | "redis"
+    | "upstream"
+    | "stale-while-revalidate"
+    | "deduplicated"
+    | "circuit-breaker"
+    | "stale-fallback"
+    | "error-fallback";
 }
 
 /**
- * Configuration options for the API Shield caching and protection layer.
+ * API key rotation state for managing multiple provider keys.
+ */
+export interface RotatorState {
+  readonly activeKeyIndex: number;
+  keyStates: KeyState[];
+}
+
+/**
+ * Individual API key health and rate limit state.
+ */
+export interface KeyState {
+  readonly provider: string;
+  readonly remaining: number;
+  readonly resetAt: number;
+  readonly healthy: boolean;
+}
+
+/**
+ * Options for API Shield caching and deduplication.
  */
 export interface ShieldOptions {
   readonly ttl: number;
@@ -200,50 +297,44 @@ export interface ShieldOptions {
   readonly namespace?: string;
 }
 
+// ============================================================================
+// 5. SHARE TYPES
+// ============================================================================
+
 /**
- * Current status of a provider's API key within the rotator pool.
+ * Supported MIME types for exported media.
  */
-export interface KeyState {
-  readonly provider: string;
-  readonly remaining: number;
-  readonly resetAt: string;
-  readonly healthy: boolean;
-}
+export type ShareMimeType = "video/webm" | "image/gif" | "video/mp4";
 
 /**
- * Global state of the API key rotation mechanism.
- */
-export interface RotatorState {
-  readonly activeKeyIndex: number;
-  readonly keyStates: readonly KeyState[];
-}
-
-// --- SHARE TYPES ---
-
-/**
- * Data structure representing a generated media asset ready for social sharing.
+ * Payload for sharing/exporting goal replays.
  */
 export interface SharePayload {
   readonly blob: Blob;
-  readonly mimeType: "video/webm" | "image/gif" | "video/mp4";
+  readonly mimeType: ShareMimeType;
   readonly filename: string;
   readonly title: string;
   readonly goalEvent: NormalizedGoalEvent;
 }
 
 /**
- * Detected hardware and software capabilities of the user's device for recording and playback.
+ * Device capabilities for media recording and export.
+ * Used to determine optimal recording strategy.
  */
 export interface DeviceCapabilities {
   readonly webCodecs: boolean;
   readonly mediaRecorder: boolean;
   readonly webmSupported: boolean;
-  readonly deviceMemory: number; // approximate memory in GB
-  readonly gpuTier: 1 | 2 | 3; // 1: Low-end, 3: High-end
+  readonly deviceMemory: number;
+  readonly gpuTier: number;
 }
 
+// ============================================================================
+// 6. GAMIFICATION TYPES
+// ============================================================================
+
 /**
- * Visual theme definition for a player's silhouette and ball trail effects.
+ * User aura/skin profile for visual customization.
  */
 export interface AuraProfile {
   readonly id: string;
@@ -253,101 +344,154 @@ export interface AuraProfile {
   readonly trailStyle: "comet" | "plasma" | "ghost" | "static";
   readonly particleCount: number;
   readonly description: string;
+  readonly isPreset: boolean;
 }
 
-// --- PROPHECY TYPES ---
+/**
+ * User streak tracking state.
+ */
+export interface StreakState {
+  readonly currentStreak: number;
+  readonly lastActive: string;
+  readonly longestStreak: number;
+}
 
+/**
+ * XP-earning actions in the app.
+ */
+export type XPAction = 
+  | "REPLAY_WATCHED"
+  | "REPLAY_SHARED"
+  | "PREDICTION_CORRECT_SCORE"
+  | "PREDICTION_CORRECT_WINNER"
+  | "RIVALRY_ROOM_JOINED"
+  | "AURA_UNLOCKED"
+  | "STREAK_BONUS"
+  | "WORLDIE_BONUS";
+
+/**
+ * User tier names based on XP.
+ */
+export type TierName = "Scout" | "Fan" | "Ultra" | "Legend" | "Oracle";
+
+/**
+ * Tier information including name and XP threshold.
+ */
+export interface TierInfo {
+  readonly name: TierName;
+  readonly threshold: number;
+}
+
+/**
+ * Result of an XP-earning action.
+ */
+export interface XPResult {
+  readonly newTotal: number;
+  readonly gained: number;
+  readonly tierUp: TierInfo | null;
+  newUnlocks: AuraProfile[];
+}
+
+/**
+ * Leaderboard entry for competitive rankings.
+ */
+export interface LeaderboardEntry {
+  readonly rank: number;
+  readonly userId: string;
+  readonly name: string;
+  readonly score: number;
+  readonly xp?: number;
+  readonly tier: TierName;
+  readonly color: string;
+}
+
+/**
+ * User in a rivalry room.
+ */
+export interface RoomUser {
+  readonly id: string;
+  readonly name: string;
+  readonly aura: string;
+  readonly xp: number;
+  readonly tier: TierName;
+  readonly isLoaded?: boolean;
+}
+
+/**
+ * Real-time reaction event in a rivalry room.
+ */
+export interface ReactionEvent {
+  readonly id: string;
+  readonly type: "cheer" | "boo" | "wow" | "fire";
+  readonly userId: string;
+  readonly timestamp: number;
+  readonly intensity: number;
+  position3d: [number, number, number];
+  readonly emoji: string;
+}
+
+/**
+ * Complete rivalry room state.
+ */
+export interface RivalryRoomState {
+  readonly id: string;
+  users: RoomUser[];
+  readonly activeMatch?: MatchMeta;
+  reactions: ReactionEvent[];
+}
+
+/**
+ * Team form data for AI predictions.
+ */
 export interface TeamFormData {
   readonly teamId: string;
   readonly teamName: string;
-  readonly lastFive: ("W" | "D" | "L")[];
+  recentForm: number[];
+  lastFive: ("W" | "D" | "L")[];
+  readonly homeAdvantage: number;
+  keyPlayers: PlayerMeta[];
 }
 
+/**
+ * AI-generated match prediction result.
+ */
 export interface ProphecyResult {
   readonly matchId: string;
+  readonly prediction: string;
+  readonly confidence: "low" | "medium" | "high";
+  readonly reasoning: string;
+  factors: string[];
   readonly homeWinProbability: number;
   readonly drawProbability: number;
   readonly awayWinProbability: number;
   readonly predictedScore: string;
   readonly keyFactor: string;
   readonly orbColor: string;
-  readonly confidence: "low" | "medium" | "high";
 }
 
+/**
+ * User's prediction for a match.
+ */
 export interface UserPrediction {
-  readonly predictedWinner: "home" | "draw" | "away";
+  readonly userId: string;
+  readonly matchId: string;
+  readonly prediction: {
+    readonly homeScore: number;
+    readonly awayScore: number;
+    readonly winner?: string;
+  };
   readonly predictedScore: string;
-  readonly lockedAt: number;
-  readonly orbColor: string;
+  readonly predictedWinner: "home" | "draw" | "away";
+  readonly timestamp: string;
 }
 
+/**
+ * Score for a user's prediction accuracy.
+ */
 export interface PredictionScore {
   readonly userId: string;
   readonly matchId: string;
   readonly points: number;
-}
-
-// --- MULTIPLAYER ROOM TYPES ---
-
-export interface RoomUser {
-  readonly id: string;
-  readonly name: string;
-  readonly color: string;
-  readonly isLoaded: boolean;
-}
-
-export interface ReactionEvent {
-  readonly id: string;
-  readonly emoji: string;
-  readonly position3d: [number, number, number];
-  readonly userId: string;
-  readonly timestamp: number;
-}
-
-export interface RivalryRoomState {
-  readonly roomId: string;
-  readonly roomCode: string;
-  readonly hostId: string;
-  readonly users: Record<string, RoomUser>;
-  readonly playbackFrame: number;
-  readonly isPlaying: boolean;
-}
-
-// --- XP & LEADERBOARD TYPES ---
-
-export type XPAction = 
-  | "REPLAY_WATCHED" 
-  | "REPLAY_SHARED" 
-  | "PREDICTION_CORRECT_SCORE" 
-  | "PREDICTION_CORRECT_WINNER" 
-  | "RIVALRY_ROOM_JOINED" 
-  | "AURA_UNLOCKED" 
-  | "STREAK_BONUS" 
-  | "WORLDIE_BONUS";
-
-export interface TierInfo {
-  readonly name: "Scout" | "Fan" | "Ultra" | "Legend" | "Oracle";
-  readonly threshold: number;
-}
-
-export interface XPResult {
-  readonly newTotal: number;
-  readonly gained: number;
-  readonly tierUp: TierInfo | null;
-  readonly newUnlocks: AuraProfile[];
-}
-
-export interface LeaderboardEntry {
-  readonly rank: number;
-  readonly userId: string;
-  readonly name: string;
-  readonly score: number;
-  readonly tier: string;
-  readonly color: string;
-}
-
-export interface StreakState {
-  readonly currentStreak: number;
-  readonly lastActive: string;
-  readonly longestStreak: number;
+  readonly accuracy: number;
+  readonly streak: number;
 }

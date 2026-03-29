@@ -1,121 +1,139 @@
-import { KeyRotator } from "../key-rotator";
-import type { NormalizedGoalEvent, MatchMeta } from "../../types";
-
-const API_FOOTBALL_BASE = "https://v3.football.api-sports.io";
+import type { NormalizedGoalEvent } from "../../types/schema";
+import { getNextKey, markKeyUsed, markKeyFailed } from "../key-rotator";
 
 /**
- * API-Football Adapter: Fetches World Cup match data via the v3 API.
- * Uses the KeyRotator to manage a pool of API keys and handle quota optimization.
+ * API-Football Adapter (RapidAPI)
+ * 
+ * Tertiary adapter with key rotation for staying within free tier limits.
+ * 
+ * Endpoints:
+ * - Live Fixtures: api-football-v1.p.rapidapi.com/v3/fixtures?live=all
+ * - Fixture Events: api-football-v1.p.rapidapi.com/v3/fixtures/events?fixture={id}
+ * 
+ * Features:
+ * - Uses key-rotator for automatic key management
+ * - Handles 429 rate limit errors gracefully
+ * - Tracks remaining quota per key
+ * - Marks failed keys unhealthy for 5 minutes
+ * - Never throws errors (returns null on failure)
+ * 
+ * Authentication: Keys managed via key-rotator in Redis
+ */
+
+const API_FOOTBALL_URL = "https://api-football-v1.p.rapidapi.com/v3";
+
+interface APIFootballEvent {
+  time: { elapsed: number };
+  player: { id: number; name: string };
+  team: { id: number; name: string };
+}
+
+interface APIFootballResponse {
+  response: APIFootballEvent[];
+}
+
+/**
+ * Adapter for API-Football (RapidAPI).
+ * Uses key rotation to stay within free tier limits.
  */
 export const APIFootballAdapter = {
   /**
    * Fetches all live fixtures.
    */
-  async fetchLiveFixtures(): Promise<any> {
-    const key = await KeyRotator.getNextKey("api-football");
+  async fetchLiveFixtures(): Promise<APIFootballResponse | null> {
+    const key = await getNextKey("api-football");
     if (!key) return null;
 
     try {
-      const res = await fetch(`${API_FOOTBALL_BASE}/fixtures?live=all`, {
-        headers: { "x-rapidapi-key": key },
+      const res = await fetch(`${API_FOOTBALL_URL}/fixtures?live=all`, {
+        headers: {
+          "x-rapidapi-key": key,
+          "x-rapidapi-host": "api-football-v1.p.rapidapi.com",
+        },
       });
+
       if (!res.ok) {
-        if (res.status === 429 || res.status >= 500) await KeyRotator.markKeyFailed("api-football", key);
+        if (res.status === 403 || res.status === 429) await markKeyFailed("api-football", key);
         return null;
       }
-      const data = await res.json();
-      
-      // Update key metadata if X-RateLimit headers are available
+
       const remaining = parseInt(res.headers.get("x-ratelimit-requests-remaining") || "0");
-      if (remaining > 0) await KeyRotator.markKeyUsed("api-football", key, remaining);
-      
-      return data;
-    } catch (error) {
-       await KeyRotator.markKeyFailed("api-football", key);
-       console.error("[APIFootball Adapter FAIL] Live fixtures fetch", error);
-       return null;
+      await markKeyUsed("api-football", key, remaining);
+
+      return await res.json();
+    } catch (err) {
+      console.error("[ApiFootball FAIL] Live fixtures fetch", err);
+      if (key) await markKeyFailed("api-football", key);
+      return null;
     }
   },
 
   /**
-   * Fetches detailed events for a specific fixture.
+   * Fetches the detailed event feed for a specific match.
    */
-  async fetchFixtureEvents(fixtureId: string): Promise<any> {
-    const key = await KeyRotator.getNextKey("api-football");
+  async fetchFixtureEvents(matchId: string): Promise<APIFootballResponse | null> {
+    const key = await getNextKey("api-football");
     if (!key) return null;
 
     try {
-      const res = await fetch(`${API_FOOTBALL_BASE}/fixtures/events?fixture=${fixtureId}`, {
-         headers: { "x-rapidapi-key": key },
+      const res = await fetch(`${API_FOOTBALL_URL}/fixtures/events?fixture=${matchId}&type=Goal`, {
+        headers: {
+          "x-rapidapi-key": key,
+          "x-rapidapi-host": "api-football-v1.p.rapidapi.com",
+        },
       });
+
       if (!res.ok) {
-         if (res.status === 429 || res.status >= 500) await KeyRotator.markKeyFailed("api-football", key);
-         return null;
+        if (res.status === 403 || res.status === 429) await markKeyFailed("api-football", key);
+        return null;
       }
-      const data = await res.json();
+
       const remaining = parseInt(res.headers.get("x-ratelimit-requests-remaining") || "0");
-      if (remaining > 0) await KeyRotator.markKeyUsed("api-football", key, remaining);
-      return data;
-    } catch (error) {
-       await KeyRotator.markKeyFailed("api-football", key);
-       console.error(`[APIFootball Adapter FAIL] Fixture events for ${fixtureId}`, error);
-       return null;
+      await markKeyUsed("api-football", key, remaining);
+
+      return await res.json();
+    } catch (err) {
+      console.error("[ApiFootball FAIL] Fetch", err);
+      if (key) await markKeyFailed("api-football", key);
+      return null;
     }
   },
 
   /**
    * Transforms API-Football raw JSON into NormalizedGoalEvent[] format.
    */
-  normalize(raw: any): NormalizedGoalEvent[] {
-    if (!raw || (!raw.response)) return [];
+  normalize(data: APIFootballResponse, matchId: string): NormalizedGoalEvent[] {
+    if (!data?.response) return [];
 
-    const goalEvents: NormalizedGoalEvent[] = [];
-    const events = Array.isArray(raw.response) ? raw.response : [raw.response];
-
-    for (const event of events) {
-      if (!event.type && (!event.fixture && !event.events)) continue;
-
-      // Logic differs if input was fixture summary or event-only feed
-      const fixture = event.fixture || event;
-      const goals = (event.events || []).filter((e: any) => e.type?.toLowerCase() === 'goal');
-
-      const metadata: MatchMeta = {
-        id: fixture.id,
-        homeTeam: event.teams?.home?.name || 'Home',
-        awayTeam: event.teams?.away?.name || 'Away',
-        homeScore: event.goals?.home || 0,
-        awayScore: event.goals?.away || 0,
-        minute: event.fixture?.status?.elapsed || 0,
-        competition: 'FIFA World Cup',
-        season: '2026'
-      };
-
-      for (const goal of goals) {
-         goalEvents.push({
-           eventId: `af_${metadata.id}_${goal.time?.elapsed}`,
-           match: metadata,
-           scorer: {
-             id: goal.player?.id || 'unknown',
-             name: goal.player?.name || 'Unknown Player',
-             teamId: goal.team?.id || 'unknown',
-             teamName: goal.team?.name || 'unknown',
-             number: 0,
-             position: 'FW'
-           },
-           assist: goal.assist?.id ? {
-              id: goal.assist.id,
-              name: goal.assist.name,
-              teamId: goal.team?.id || 'unknown',
-              teamName: goal.team?.name || 'unknown',
-              number: 0,
-              position: 'MF'
-           } : undefined,
-           timestamp: new Date().toISOString(),
-           ballPath: []
-         });
+    return data.response.map((ev) => ({
+      id: `af-${ev.time.elapsed}-${ev.player.id}`,
+      matchId,
+      minute: ev.time.elapsed,
+      playerId: ev.player.id.toString(),
+      playerName: ev.player.name,
+      team: ev.team.name,
+      timestamp: new Date().toISOString(), 
+      competition: "FIFA World Cup",
+      eventType: "GOAL",
+      ballPath: [],
+      match: {
+        id: matchId,
+        homeTeam: "Unknown", 
+        awayTeam: "Unknown",
+        homeScore: 0,
+        awayScore: 0,
+        minute: ev.time.elapsed,
+        competition: "FIFA World Cup",
+        season: "2026"
+      },
+      scorer: {
+        id: ev.player.id.toString(),
+        name: ev.player.name,
+        teamId: ev.team.id.toString(),
+        teamName: ev.team.name,
+        number: 0,
+        position: "FW"
       }
-    }
-
-    return goalEvents;
+    }));
   }
 };

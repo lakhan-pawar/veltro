@@ -10,7 +10,7 @@ import {
   ChevronUp, 
   ZapOff 
 } from "lucide-react";
-import type { XPResult } from "@/lib/types/index";
+import type { XPResult } from "@/lib/types/schema";
 
 /**
  * XPBadge: Real-time visual feedback for earnt XP actions.

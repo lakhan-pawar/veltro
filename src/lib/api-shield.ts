@@ -5,6 +5,12 @@ import type { ApiShieldResponse, ShieldOptions } from "./types";
 /**
  * The API Shield protects upstream sports APIs from redundant traffic,
  * implements stale-while-revalidate caching, and provides a circuit breaker.
+ * 
+ * Features:
+ * - Stale-While-Revalidate: Returns stale data immediately, refreshes in background
+ * - Deduplication: Prevents duplicate upstream calls within dedupWindow
+ * - Circuit Breaker: After 3 failures, stops calling upstream for 60s
+ * - Source Tracking: Reports where data came from (redis/upstream/stale/etc.)
  */
 export async function shield<T>(
   key: string,
@@ -17,15 +23,18 @@ export async function shield<T>(
   const circuitKey = formatKey("circuit", key.split(":")[0]); // Prefix-based circuit breaker
 
   // 1. Check Circuit Breaker
-  const isOpen = await redis.get<boolean>(`${circuitKey}:open`);
-  if (isOpen) {
-    const staleData = await redis.get<T>(fullKey);
-    return {
-      data: staleData as T,
-      cached: true,
-      ttl: 0,
-      source: "circuit-breaker",
-    };
+  const circuitState = await redis.get<{ open: boolean; failures: number }>(`${circuitKey}:state`);
+  if (circuitState?.open) {
+    const staleData = await redis.get<{ data: T; timestamp: number }>(fullKey);
+    if (staleData) {
+      return {
+        data: staleData.data,
+        cached: true,
+        ttl: 0,
+        source: "circuit-breaker"
+      };
+    }
+    throw new Error("Circuit breaker open and no stale data available");
   }
 
   // 2. Fast Cache Path
@@ -35,13 +44,13 @@ export async function shield<T>(
   if (cached) {
     const age = (now - cached.timestamp) / 1000;
     
-    // Within TTL? Return immediately
+    // Within TTL? Return immediately from cache
     if (age <= ttl) {
       return {
         data: cached.data,
         cached: true,
-        ttl: Math.max(0, ttl - age),
-        source: "redis",
+        ttl: Math.round(ttl - age),
+        source: "redis"
       };
     }
 
@@ -52,7 +61,7 @@ export async function shield<T>(
         data: cached.data,
         cached: true,
         ttl: 0,
-        source: "stale-while-revalidate",
+        source: "stale-while-revalidate"
       };
     }
   }
@@ -61,35 +70,49 @@ export async function shield<T>(
   try {
     // Attempt to acquire lock for deduplication
     const acquiredLock = await redis.set(lockKey, "locked", { nx: true, px: dedupWindow });
+    
     if (!acquiredLock) {
-      // If we couldn't get the lock, wait briefly then check cache again or return stale
+      // Another request is fetching, wait briefly then check cache
       await new Promise((r) => setTimeout(r, 200));
       const retryCached = await redis.get<{ data: T; timestamp: number }>(fullKey);
-      if (retryCached) return { data: retryCached.data, cached: true, ttl, source: "deduplicated" };
+      if (retryCached) {
+        return {
+          data: retryCached.data,
+          cached: true,
+          ttl: ttl,
+          source: "deduplicated"
+        };
+      }
     }
 
+    // Fetch from upstream
     const data = await fetcher();
     
-    // Success: Store in cache and reset circuit breaker
+    // Success: Store in cache and reset circuit breaker atomically
     const pipeline = redis.pipeline();
     pipeline.set(fullKey, { data, timestamp: now }, { ex: ttl + staleWhileRevalidate });
-    pipeline.del(`${circuitKey}:failures`);
+    pipeline.del(`${circuitKey}:state`);
+    pipeline.del(lockKey);
     await pipeline.exec();
 
     return {
       data,
       cached: false,
       ttl,
-      source: "upstream",
+      source: "upstream"
     };
   } catch (error) {
     console.error(`[API Shield FAIL] Upstream error for: ${key}`, error);
     
-    // Fault: Increment failures and trip circuit breaker if threshold (3) reached
-    const failures = await redis.incr(`${circuitKey}:failures`);
-    if (failures >= 3) {
-      await redis.set(`${circuitKey}:open`, true, { ex: 60 });
-    }
+    // Fault: Increment failures and trip circuit breaker if threshold reached
+    const failures = (circuitState?.failures || 0) + 1;
+    const shouldOpen = failures >= 3;
+    
+    await redis.set(
+      `${circuitKey}:state`,
+      { open: shouldOpen, failures },
+      { ex: shouldOpen ? 60 : 300 }
+    );
 
     // Return stale data on failure if available
     if (cached) {
@@ -97,11 +120,11 @@ export async function shield<T>(
         data: cached.data,
         cached: true,
         ttl: 0,
-        source: "stale-fallback",
+        source: "error-fallback"
       };
     }
     
-    throw error; // Re-throw only if no stale data
+    throw error;
   }
 }
 
@@ -121,13 +144,16 @@ function triggerBackgroundRefresh<T>(
       if (!acquired) return;
 
       const data = await fetcher();
+      
+      // Atomic update: cache data and reset circuit breaker
       const pipeline = redis.pipeline();
       pipeline.set(fullKey, { data, timestamp: Date.now() }, { ex: ttl * 2 });
-      pipeline.del(`${circuitKey}:failures`);
+      pipeline.del(`${circuitKey}:state`);
+      pipeline.del(lockKey);
       await pipeline.exec();
-      await redis.del(lockKey);
     } catch (err) {
       console.warn("[SWR Refresh FAIL]", err);
+      await redis.del(lockKey);
     }
   });
 }

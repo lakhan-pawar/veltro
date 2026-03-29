@@ -2,7 +2,7 @@
 
 import React, { useState } from "react";
 import { motion, AnimatePresence } from "framer-motion";
-import { useSceneContext } from "../scene/useSceneContext";
+import { useSceneContext } from "@/components/scene";
 import { shareBlob, encodeMP4Premium, detectCapabilities } from "@/lib/recording";
 import { 
   Download, 
@@ -30,6 +30,7 @@ export function SharePanel() {
 
   // Checks device for MP4/H.264 luxury export
   const caps = detectCapabilities();
+  const canExportMP4 = caps.deviceMemory >= 8;
 
   // 1. Dynamic Handle Export logic
   const handleExport = async (format: "webm" | "gif" | "mp4") => {
@@ -59,9 +60,10 @@ export function SharePanel() {
       setComplete(true);
       await shareBlob({
         blob,
-        filename: `veltro_${goalEvent?.scorer.name || 'replay'}.${format}`,
-        orientation: "vertical",
-        matchInfo: `${goalEvent?.scorer.name} goal for ${goalEvent?.match.homeTeam}`
+        mimeType: format === "mp4" ? "video/mp4" : format === "gif" ? "image/gif" : "video/webm",
+        filename: `veltro_${goalEvent?.playerName || 'replay'}.${format}`,
+        title: `${goalEvent?.playerName} goal for ${goalEvent?.team}`,
+        goalEvent: goalEvent!
       });
     } catch (err) {
        console.error("Export failed", err);
@@ -70,7 +72,7 @@ export function SharePanel() {
   };
 
   const copyPermalink = () => {
-    navigator.clipboard.writeText(`https://veltro.app/replays/${goalEvent?.eventId}`);
+    navigator.clipboard.writeText(`https://veltro.app/replays/${goalEvent?.id}`);
     setLinkCopied(true);
     setTimeout(() => setLinkCopied(false), 2000);
   };
@@ -134,9 +136,9 @@ export function SharePanel() {
 
              {/* 2. MP4 (Premium) */}
              <button 
-               disabled={!caps.highPerformance}
+               disabled={!canExportMP4}
                onClick={() => handleExport("mp4")}
-               className={`group w-full flex items-center justify-between p-5 bg-gradient-to-br from-electric-violet/20 to-transparent rounded-2xl border border-electric-violet/30 transition-all ${!caps.highPerformance ? 'opacity-50 grayscale cursor-not-allowed' : 'hover:border-electric-violet/60'}`}
+               className={`group w-full flex items-center justify-between p-5 bg-gradient-to-br from-electric-violet/20 to-transparent rounded-2xl border border-electric-violet/30 transition-all ${!canExportMP4 ? 'opacity-50 grayscale cursor-not-allowed' : 'hover:border-electric-violet/60'}`}
              >
                 <div className="flex items-center gap-4">
                    <div className="w-12 h-12 rounded-xl bg-electric-violet/20 flex items-center justify-center">
@@ -145,12 +147,12 @@ export function SharePanel() {
                   <div className="text-left">
                     <div className="flex items-center gap-2">
                        <h4 className="text-md font-black text-white leading-tight uppercase tracking-tight">Ultra PRO Export</h4>
-                       {!caps.highPerformance && <Lock className="w-3 h-3 text-white/40" />}
+                       {!canExportMP4 && <Lock className="w-3 h-3 text-white/40" />}
                     </div>
                     <p className="text-[10px] text-white/50 uppercase font-bold tracking-widest italic">H.264 MP4 • PRO TRANSCODE</p>
                   </div>
                 </div>
-                {caps.highPerformance ? <ChevronRight className="w-5 h-5 text-electric-violet/40" /> : <div className="text-[10px] text-white/20 font-black">LOW MEMORY</div>}
+                {canExportMP4 ? <ChevronRight className="w-5 h-5 text-electric-violet/40" /> : <div className="text-[10px] text-white/20 font-black">LOW MEMORY</div>}
              </button>
 
              {/* 3. Social Intents */}

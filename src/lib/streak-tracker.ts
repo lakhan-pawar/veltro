@@ -1,5 +1,5 @@
 import { redis } from "./redis";
-import type { StreakState } from "./types/index";
+import type { StreakState } from "./types/schema";
 
 /**
  * StreakTracker: Engages users through consistent Veltro app usage.
@@ -12,7 +12,11 @@ export async function checkStreak(userId: string): Promise<StreakState> {
   // 1. Initial streak check
   if (!raw || Object.keys(raw).length === 0) {
     const initialState: StreakState = { currentStreak: 0, lastActive: now.toISOString(), longestStreak: 0 };
-    await redis.hset(`veltro:streak:${userId}`, initialState as any);
+    await redis.hset(`veltro:streak:${userId}`, {
+      currentStreak: initialState.currentStreak,
+      lastActive: initialState.lastActive,
+      longestStreak: initialState.longestStreak
+    });
     return initialState;
   }
 

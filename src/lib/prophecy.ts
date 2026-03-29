@@ -1,6 +1,6 @@
 import Groq from "groq-sdk";
 import { redis, formatKey } from "./redis";
-import type { MatchMeta, TeamFormData, ProphecyResult, UserPrediction, PredictionScore } from "./types";
+import type { MatchMeta, TeamFormData, ProphecyResult, UserPrediction, PredictionScore } from "./types/schema";
 
 const groq = new Groq({ apiKey: process.env.GROQ_API_KEY });
 const FOOTBALL_DATA_API_KEY = process.env.FOOTBALL_DATA_API_KEY;
@@ -61,13 +61,16 @@ export async function generateProphecy(
 
     const normalized: ProphecyResult = {
       matchId: match.id,
+      prediction: `${match.homeTeam} ${result.predictedScore || "1-1"} ${match.awayTeam}`,
+      confidence: result.confidence || "medium",
+      reasoning: result.keyFactor || "Balanced tactical matchup.",
+      factors: [result.keyFactor || "Balanced tactical matchup."],
       homeWinProbability: h,
       drawProbability: d,
       awayWinProbability: a,
       predictedScore: result.predictedScore || "1-1",
       keyFactor: result.keyFactor || "Balanced tactical matchup.",
       orbColor: result.orbColor || "#7B2FFF",
-      confidence: result.confidence || "medium",
     };
 
     // Cache for 30 minutes
@@ -78,13 +81,16 @@ export async function generateProphecy(
     console.error("[Prophecy FAIL]", err);
     return {
       matchId: match.id,
+      prediction: `${match.homeTeam} 2-1 ${match.awayTeam}`,
+      confidence: "low",
+      reasoning: "Statistical baseline projection.",
+      factors: ["Statistical baseline projection."],
       homeWinProbability: 40,
       drawProbability: 25,
       awayWinProbability: 35,
       predictedScore: "2-1",
       keyFactor: "Statistical baseline projection.",
       orbColor: "#7B2FFF",
-      confidence: "low",
     };
   }
 }
@@ -124,5 +130,5 @@ export async function scorePrediction(userId: string, matchId: string, actualRes
   // Update Global Leaderboard
   await redis.zincrby("veltro:leaderboard:prophecy", points, userId);
   
-  return { userId, matchId, points };
+  return { userId, matchId, points, accuracy: 0, streak: 0 };
 }

@@ -7,25 +7,27 @@ import { useTexture } from "@react-three/drei";
 /**
  * High-performance soccer pitch with baked lighting and simplified markings.
  * Optimized for mobile with MeshBasicMaterial and low-poly goals.
+ * Uses KTX2-ready texture path for production builds.
  */
 export function Pitch() {
-  // Placeholder for KTX2 textures if available in public dir
-  // For now, we use standard MeshBasicMaterial with baked-style properties
+  // KTX2 texture loading (falls back to solid color if texture not available)
   // const texture = useTexture("/textures/pitch_baked.ktx2");
+  // For MVP: using baked-style solid colors with all lighting pre-computed
 
   return (
     <group name="SoccerPitch" rotation-x={-Math.PI / 2}>
-      {/* 1. Base Pitch Surface */}
+      {/* 1. Base Pitch Surface - Single PlaneGeometry with baked lighting */}
       <mesh receiveShadow={false}>
         <planeGeometry args={[105, 68]} />
         <meshBasicMaterial 
           color="#062F06" 
           side={DoubleSide} 
           toneMapped={false}
+          // map={texture} // Uncomment when KTX2 texture is available
         />
       </mesh>
 
-      {/* 2. Pitch Markings (Offset slightly to prevent z-fighting) */}
+      {/* 2. Pitch Markings - Second PlaneGeometry offset 0.01 above to prevent z-fighting */}
       <mesh position={[0, 0, 0.01]} receiveShadow={false}>
         <planeGeometry args={[105, 68]} />
         <meshBasicMaterial 
@@ -37,7 +39,7 @@ export function Pitch() {
         />
       </mesh>
 
-      {/* 3. Goal Structures (Simple wireframe-style boxes) */}
+      {/* 3. Goal Structures - Two simple box meshes at each end, wire-frame style */}
       <Goals />
     </group>
   );

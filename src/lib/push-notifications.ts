@@ -48,7 +48,14 @@ export async function unsubscribeFromMatch(matchId: string): Promise<void> {
  */
 function getVapidPublicKey(): string | undefined {
   if (typeof window === "undefined") return undefined;
-  return (window as Window & { __NEXT_DATA__?: { props?: { pageProps?: { vapidKey?: string } } } }).__NEXT_DATA__?.props?.pageProps?.vapidKey;
+  
+  const vapidKey = process.env.NEXT_PUBLIC_VAPID_KEY;
+  
+  if (!vapidKey) {
+    throw new Error("NEXT_PUBLIC_VAPID_KEY environment variable is not defined. Please set it in your .env.local file.");
+  }
+  
+  return vapidKey;
 }
 
 /**

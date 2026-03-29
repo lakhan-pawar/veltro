@@ -31,7 +31,7 @@ export function AudioProvider({ children }: { children: React.ReactNode }) {
       if (storedMuted === "true") setMuted(true);
     }
 
-    // iOS/Browser "User Interaction" unlocker
+    // iOS/Browser "User Interaction" unlocker - MUST be synchronous for iOS Safari
     const unlock = () => {
        engine.current?.resume();
        window.removeEventListener("click", unlock);

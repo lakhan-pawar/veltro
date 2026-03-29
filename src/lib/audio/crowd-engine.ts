@@ -20,10 +20,11 @@ export class CrowdSoundEngine {
 
   /**
    * Resumes the AudioContext to handle browser/iOS "user-gesture" restrictions.
+   * Synchronous call for iOS Safari compatibility - must be called directly in event handler.
    */
-  async resume(): Promise<void> {
+  resume(): void {
     if (this.ctx?.state === "suspended") {
-      await this.ctx.resume();
+      this.ctx.resume();
     }
   }
 
@@ -38,6 +39,11 @@ export class CrowdSoundEngine {
    */
   playGoalRoar(xG: number, importance: number): void {
     if (!this.ctx || !this.masterGain || !this.noiseBuffer) return;
+
+    // Fallback: ensure AudioContext is running before playback
+    if (this.ctx.state === "suspended") {
+      this.resume();
+    }
 
     const startTime = this.ctx.currentTime;
     
@@ -115,6 +121,11 @@ export class CrowdSoundEngine {
   playSlowMo(durationMs: number): void {
     if (!this.ctx || !this.masterGain) return;
 
+    // Fallback: ensure AudioContext is running before playback
+    if (this.ctx.state === "suspended") {
+      this.resume();
+    }
+
     const startTime = this.ctx.currentTime;
     const durSec = durationMs / 1000;
 
@@ -150,6 +161,11 @@ export class CrowdSoundEngine {
    */
   playCelebration(): void {
     if (!this.ctx || !this.masterGain) return;
+
+    // Fallback: ensure AudioContext is running before playback
+    if (this.ctx.state === "suspended") {
+      this.resume();
+    }
 
     const now = this.ctx.currentTime;
     

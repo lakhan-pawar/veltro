@@ -1,60 +1,42 @@
-/* app/globals.css */
-@import "tailwindcss";
-
-/* Base resets */
-*, *::before, *::after { 
-  box-sizing: border-box; 
+*, *::before, *::after {
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0;
 }
 
-html, body { 
-  margin: 0; 
-  padding: 0; 
-  width: 100%; 
-  height: 100%; 
-  overflow: hidden; 
+html,
+body {
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  background: #000;
+  color: #fff;
+  font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
 }
 
-body { 
-  background: #000; 
-  color: #fff; 
-  font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; 
+canvas {
+  display: block;
+  touch-action: none;
+  outline: none;
 }
 
-canvas { 
-  display: block; 
-  touch-action: none; 
+/* Utility classes used by UI overlays */
+.overlay {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 10;
 }
 
-/* Scrollbar utilities */
-.scrollbar-hide::-webkit-scrollbar {
-  display: none;
+.overlay-interactive {
+  position: absolute;
+  inset: 0;
+  z-index: 10;
 }
 
-.scrollbar-hide {
-  -ms-overflow-style: none;
-  scrollbar-width: none;
+button {
+  cursor: pointer;
+  border: none;
+  outline: none;
+  font-family: inherit;
 }
-
-/* Animation utilities */
-@keyframes fadeIn {
-  from {
-    opacity: 0;
-    transform: translateY(10px);
-  }
-  to {
-    opacity: 1;
-    transform: translateY(0);
-  }
-}
-
-.animate-fade-in {
-  animation: fadeIn 0.3s ease-in-out;
-}
-
-/* Mask utilities */
-.mask-fade-right {
-  mask-image: linear-gradient(to right, black 90%, transparent 100%);
-  -webkit-mask-image: linear-gradient(to right, black 90%, transparent 100%);
-}
-
-

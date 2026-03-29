@@ -94,8 +94,13 @@ self.addEventListener('fetch', (event) => {
   }
 
   // Strategy 3: Network-First for API routes (3s timeout)
+  // Special handling for XP requests to ensure offline queueing
   if (url.pathname.startsWith('/api/')) {
-    event.respondWith(networkFirst(request, CACHE_API, 3000));
+    if (url.pathname === '/api/xp' && request.method === 'POST') {
+      event.respondWith(handleXPRequest(request));
+    } else {
+      event.respondWith(networkFirst(request, CACHE_API, 3000));
+    }
     return;
   }
 
@@ -163,6 +168,69 @@ async function cacheFirst(request, cacheName) {
   } catch (err) {
     console.error('[SW] Cache-First fetch failed:', err);
     throw err;
+  }
+}
+
+/**
+ * Handle XP requests with special offline queueing
+ */
+async function handleXPRequest(request) {
+  try {
+    const controller = new AbortController();
+    const timeoutId = setTimeout(() => controller.abort(), 3000);
+    
+    const response = await fetch(request, { signal: controller.signal });
+    clearTimeout(timeoutId);
+    
+    return response;
+  } catch (err) {
+    console.log('[SW] XP request failed, queueing for background sync');
+    
+    // Clone request to read body
+    const clonedRequest = request.clone();
+    
+    try {
+      // Extract XP request data
+      const body = await clonedRequest.json();
+      const url = request.url;
+      const method = request.method;
+      
+      // Convert headers to plain object
+      const headers = {};
+      for (const [key, value] of request.headers.entries()) {
+        headers[key] = value;
+      }
+      
+      // Queue XP request with special metadata
+      const requestData = {
+        url,
+        method,
+        headers,
+        body,
+        isXPRequest: true,
+        timestamp: Date.now()
+      };
+      
+      await queueFailedRequest(request, requestData);
+      
+      console.log('[SW] XP request queued:', body);
+      
+      // Return a synthetic response indicating the request was queued
+      return new Response(
+        JSON.stringify({ 
+          queued: true, 
+          message: 'XP request queued for sync when online' 
+        }),
+        {
+          status: 202,
+          statusText: 'Accepted',
+          headers: { 'Content-Type': 'application/json' }
+        }
+      );
+    } catch (parseErr) {
+      console.error('[SW] Failed to parse XP request:', parseErr);
+      throw err;
+    }
   }
 }
 
@@ -341,13 +409,9 @@ async function queueFailedRequest(request, requestData) {
       method: requestData.method,
       headers: requestData.headers,
       body: requestData.body,
-      timestamp: Date.now()
+      timestamp: requestData.timestamp || Date.now(),
+      isXPRequest: requestData.isXPRequest || false
     };
-    
-    // Add special metadata for XP requests
-    if (requestData.url.includes('/api/xp')) {
-      queuedRequest.isXPRequest = true;
-    }
     
     await new Promise((resolve, reject) => {
       const addRequest = store.add(queuedRequest);
